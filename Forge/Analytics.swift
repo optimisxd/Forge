@@ -51,11 +51,14 @@ struct BodyAnalysis {
     /// Masse grasse estimée (formule de la US Navy) à partir du tour de taille, du cou et de la taille
     var navyBodyFat: Double? {
         guard hasHeight, let w = waist, let n = neck, w > n else { return nil }
+        let logH: Double = log10(heightCm)
         if male {
-            return 495 / (1.0324 - 0.19077 * log10(w - n) + 0.15456 * log10(heightCm)) - 450
+            let denom: Double = 1.0324 - 0.19077 * log10(w - n) + 0.15456 * logH
+            return 495.0 / denom - 450.0
         }
         guard let hp = hips else { return nil }
-        return 495 / (1.29579 - 0.35004 * log10(w + hp - n) + 0.22100 * log10(heightCm)) - 450
+        let denomF: Double = 1.29579 - 0.35004 * log10(w + hp - n) + 0.22100 * logH
+        return 495.0 / denomF - 450.0
     }
 
     var bodyFat: Double? { measuredBodyFat ?? navyBodyFat }
@@ -91,8 +94,12 @@ struct BodyAnalysis {
     /// Masse maigre maximale naturelle estimée (Casey Butt) à ~10 % de masse grasse
     var maxLeanMass: Double? {
         guard hasHeight, let wr = wrist, let an = ankle, wr > 0, an > 0 else { return nil }
-        let H = heightCm / 2.54, W = wr / 2.54, A = an / 2.54
-        let lbm = pow(H, 1.5) * (sqrt(W) / 22.6670 + sqrt(A) / 17.0104) * (10.0 / 224 + 1)
+        let heightIn: Double = heightCm / 2.54
+        let wristIn: Double = wr / 2.54
+        let ankleIn: Double = an / 2.54
+        let frameTerm: Double = sqrt(wristIn) / 22.6670 + sqrt(ankleIn) / 17.0104
+        let fatTerm: Double = 10.0 / 224.0 + 1.0
+        let lbm: Double = pow(heightIn, 1.5) * frameTerm * fatTerm
         return lbm * 0.4536
     }
 

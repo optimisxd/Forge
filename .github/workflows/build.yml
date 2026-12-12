@@ -43,6 +43,7 @@ jobs:
             build > xcodebuild.log 2>&1 || true
           grep -E "error:|BUILD (SUCCEEDED|FAILED)" xcodebuild.log | sort -u > errors.txt || true
           cat errors.txt
+          grep -q "BUILD SUCCEEDED" xcodebuild.log
           test -d build/Build/Products/Release-iphoneos/Forge.app
 
       - name: Package IPA

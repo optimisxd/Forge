@@ -84,9 +84,14 @@ enum BodyMetric: String, CaseIterable, Identifiable {
             return Stats.ffmi(weight: w, bodyFat: bf, heightCm: heightCm)
         case .navyBF:
             guard heightCm > 0, let w = e.waist, let n = e.neck, w > n else { return nil }
-            if male { return 495 / (1.0324 - 0.19077 * log10(w - n) + 0.15456 * log10(heightCm)) - 450 }
+            let logH: Double = log10(heightCm)
+            if male {
+                let denom: Double = 1.0324 - 0.19077 * log10(w - n) + 0.15456 * logH
+                return 495.0 / denom - 450.0
+            }
             guard let h = e.hips else { return nil }
-            return 495 / (1.29579 - 0.35004 * log10(w + h - n) + 0.22100 * log10(heightCm)) - 450
+            let denomF: Double = 1.29579 - 0.35004 * log10(w + h - n) + 0.22100 * logH
+            return 495.0 / denomF - 450.0
         case .whtr:
             guard heightCm > 0, let w = e.waist else { return nil }
             return w / heightCm
