@@ -175,6 +175,8 @@ struct SessionDetailView: View {
 
 struct WorkoutSummaryView: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(Prefs.heightCm) private var heightCm = 0.0
+    @Query(sort: \BodyEntry.date, order: .reverse) private var bodyEntries: [BodyEntry]
     let session: WorkoutSession
     let history: [WorkoutSession]
 
@@ -204,6 +206,12 @@ struct WorkoutSummaryView: View {
                         StatCard(title: "Volume", value: Fmt.volume(session.volume), icon: "scalemass")
                         StatCard(title: "Séries", value: "\(session.setCount)", icon: "square.stack.3d.up")
                         StatCard(title: "Reps", value: "\(session.repCount)", icon: "repeat")
+                        if heightCm > 0 {
+                            let bw = bodyEntries.first { $0.weight != nil }?.weight ?? 75
+                            let j = Mechanics.work(session, heightCm: heightCm, bodyweight: bw)
+                            StatCard(title: "Travail", value: "\(Fmt.num(j / 1000, digits: 1)) kJ", subtitle: "ajusté à ta taille", icon: "ruler.fill", tint: .purple)
+                            StatCard(title: "Énergie", value: "≈ \(Fmt.num(Mechanics.kcal(fromJoules: j), digits: 0)) kcal", subtitle: "travail musculaire", icon: "flame.fill", tint: .orange)
+                        }
                     }
                     if !prs.isEmpty {
                         Card {

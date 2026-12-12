@@ -18,7 +18,7 @@ struct ForgeApp: App {
 
     init() {
         Prefs.registerDefaults()
-        let schema = Schema([Exercise.self, BodyEntry.self, WorkoutTemplate.self, TemplateItem.self, WorkoutSession.self, SessionExercise.self, SetEntry.self])
+        let schema = Schema([Exercise.self, BodyEntry.self, WorkoutTemplate.self, TemplateItem.self, WorkoutSession.self, SessionExercise.self, SetEntry.self, ProgressPhoto.self])
         do {
             container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema)])
         } catch {
@@ -34,6 +34,7 @@ struct ForgeApp: App {
                 .tint(Theme.accent)
                 .onAppear {
                     Seed.seedIfNeeded(container.mainContext)
+                    WidgetSync.update(context: container.mainContext)
                     NotificationManager.shared.requestAuthorization { _ in
                         NotificationManager.shared.rescheduleAll(context: container.mainContext)
                     }
@@ -43,6 +44,9 @@ struct ForgeApp: App {
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 NotificationManager.shared.rescheduleAll(context: container.mainContext)
+                WidgetSync.update(context: container.mainContext)
+            } else if scenePhase == .background {
+                WidgetSync.update(context: container.mainContext)
             }
         }
     }

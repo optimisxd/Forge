@@ -102,6 +102,7 @@ enum WorkoutFactory {
         NotificationManager.shared.scheduleInactivity(after: .now)
         AppRouter.shared.showWorkout = false
         AppRouter.shared.finishedSessionID = session.uuid
+        WidgetSync.update(context: context)
     }
 }
 

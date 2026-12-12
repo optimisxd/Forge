@@ -49,6 +49,13 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Forge.app Payload/
+          ls Payload/Forge.app/PlugIns || true
+          # Signature ad hoc pour embarquer les entitlements (App Group des widgets) : AltStore les relit au re-signement
+          if [ -d Payload/Forge.app/PlugIns/ForgeWidget.appex ]; then
+            codesign --force --sign - --entitlements Config/ForgeWidget.entitlements Payload/Forge.app/PlugIns/ForgeWidget.appex
+          fi
+          codesign --force --sign - --entitlements Config/Forge.entitlements Payload/Forge.app
+          codesign -d --entitlements - Payload/Forge.app || true
           zip -qry Forge.ipa Payload
           ls -lh Forge.ipa
 

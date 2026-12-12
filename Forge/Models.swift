@@ -157,11 +157,33 @@ final class BodyEntry {
     var neck: Double?
     var calves: Double?
     var shoulders: Double?
+    var wrist: Double?
+    var ankle: Double?
+    var forearms: Double?
     var notes: String
 
     init(date: Date = .now) {
         self.date = date
         self.notes = ""
+    }
+}
+
+// MARK: - Progress photos
+
+@Model
+final class ProgressPhoto {
+    var date: Date
+    @Attribute(.externalStorage) var imageData: Data?
+    var pose: String
+    var note: String
+    var weight: Double?
+
+    init(date: Date = .now, imageData: Data?, pose: String, note: String = "", weight: Double? = nil) {
+        self.date = date
+        self.imageData = imageData
+        self.pose = pose
+        self.note = note
+        self.weight = weight
     }
 }
 

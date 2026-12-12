@@ -143,6 +143,15 @@ enum Seed {
             try? context.save()
         }
         migrateV2(context)
+        migrateV3()
+    }
+
+    /// v3 (Pro) : taille par défaut 1,98 m si non renseignée
+    static func migrateV3() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "seed.v3") else { return }
+        if d.double(forKey: Prefs.heightCm) <= 0 { d.set(198.0, forKey: Prefs.heightCm) }
+        d.set(true, forKey: "seed.v3")
     }
 
     /// Ajoute les exercices par défaut manquants (sans doublons)

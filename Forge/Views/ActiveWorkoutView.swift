@@ -8,6 +8,7 @@ struct ActiveWorkoutView: View {
     @Query(filter: #Predicate<WorkoutSession> { $0.isActive == false }, sort: \WorkoutSession.startDate, order: .reverse)
     private var history: [WorkoutSession]
     @AppStorage(Prefs.defaultRest) private var defaultRest = 90
+    @Query private var library: [Exercise]
 
     @State private var now = Date()
     @State private var restEnd: Date?
@@ -35,6 +36,7 @@ struct ActiveWorkoutView: View {
                     ForEach(list) { entry in
                         ExerciseCard(
                             entry: entry,
+                            equipment: library.first { $0.uuid == entry.exerciseID }?.equipment,
                             supersetLabel: supersetLabel(entry, in: list),
                             last: Stats.lastSets(for: entry.exerciseID, in: history),
                             onSetDone: { setDone(entry, in: list) },
@@ -294,6 +296,7 @@ struct ActiveWorkoutView: View {
 struct ExerciseCard: View {
     @Environment(\.modelContext) private var context
     @Bindable var entry: SessionExercise
+    let equipment: Equipment?
     let supersetLabel: String?
     let last: [SetEntry]
     var onSetDone: () -> Void
@@ -343,6 +346,23 @@ struct ExerciseCard: View {
                     .background(Theme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
             }
 
+            if tracking == .weight, isBarbell, let w = sets.first(where: { !$0.isDone && !$0.isWarmup })?.weight ?? sets.last?.weight, w > 20 {
+                let plates = Calculators.plates(target: w, bar: 20, available: [25, 20, 15, 10, 5, 2.5, 1.25]).perSide
+                HStack(spacing: 6) {
+                    Image(systemName: "circle.circle.fill").foregroundStyle(.blue)
+                    Text("\(Fmt.num(w)) kg = barre + ").foregroundStyle(.secondary)
+                    ForEach(Array(plates.enumerated()), id: \.offset) { _, p in
+                        Text(Fmt.num(p, digits: 2))
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(BarbellDrawing.color(p).opacity(0.85), in: Capsule())
+                            .foregroundStyle(p == 5 || p == 15 ? Color.black : Color.white)
+                    }
+                    Text("/ côté").foregroundStyle(.secondary)
+                }
+                .font(.caption)
+            }
+
             // En-têtes de colonnes
             HStack(spacing: 8) {
                 Text("SÉRIE").frame(width: 38)
@@ -364,6 +384,12 @@ struct ExerciseCard: View {
                     onDone: onSetDone
                 )
                 .contextMenu {
+                    Menu("RPE (effort ressenti)") {
+                        ForEach([6.0, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0], id: \.self) { r in
+                            Button("RPE \(Fmt.num(r)) · \(rpeText(r))") { set.rpe = r }
+                        }
+                        Button("Effacer") { set.rpe = nil }
+                    }
                     Button { set.isWarmup.toggle() } label: { Label(set.isWarmup ? "Série de travail" : "Échauffement", systemImage: "flame") }
                     Button(role: .destructive) {
                         context.delete(set)
@@ -412,6 +438,9 @@ struct ExerciseCard: View {
                     Button(s == 0 ? "Aucun" : Fmt.clock(TimeInterval(s))) { entry.restSeconds = s }
                 }
             }
+            if entry.tracking == .weight {
+                Button { generateWarmup() } label: { Label("Générer l'échauffement", systemImage: "flame.fill") }
+            }
             Button { onMove(-1) } label: { Label("Monter", systemImage: "arrow.up") }
             Button { onMove(1) } label: { Label("Descendre", systemImage: "arrow.down") }
             Button(role: .destructive) { onRemove() } label: { Label("Retirer l'exercice", systemImage: "trash") }
@@ -422,6 +451,40 @@ struct ExerciseCard: View {
                 .frame(width: 34, height: 34)
                 .background(Theme.card2, in: Circle())
         }
+    }
+
+    private var isBarbell: Bool {
+        if let equipment { return equipment == .barbell || equipment == .smith }
+        let n = entry.exerciseName.lowercased()
+        return n.contains("barre") || n.contains("squat") || n.contains("soulevé") || n == "développé couché"
+    }
+
+    private func rpeText(_ r: Double) -> String {
+        switch r {
+        case 10: return "échec"
+        case 9.5: return "peut-être 1 de plus"
+        case 9: return "1 en réserve"
+        case 8.5: return "1–2 en réserve"
+        case 8: return "2 en réserve"
+        case 7.5: return "2–3 en réserve"
+        case 7: return "3 en réserve"
+        default: return "facile"
+        }
+    }
+
+    private func generateWarmup() {
+        let sorted = entry.sortedSets
+        for s in sorted where s.isWarmup && !s.isDone { context.delete(s) }
+        let working = sorted.filter { !$0.isWarmup }
+        let work = working.first?.weight ?? 0
+        guard work > 0 else { return }
+        let plan = Calculators.warmup(workWeight: work, bar: isBarbell ? 20 : 0)
+        let shift = plan.count
+        for s in working { s.order += shift }
+        for (i, w) in plan.enumerated() {
+            entry.sets.append(SetEntry(order: i, weight: w.0, reps: w.1, isWarmup: true))
+        }
+        try? context.save()
     }
 
     private func addSet(warmup: Bool) {
@@ -453,6 +516,16 @@ struct SetRow: View {
                 .frame(width: 38, height: 34)
                 .background(set.isWarmup ? Color.yellow.opacity(0.18) : Theme.card2, in: RoundedRectangle(cornerRadius: 9))
                 .foregroundStyle(set.isWarmup ? .yellow : .primary)
+                .overlay(alignment: .bottomTrailing) {
+                    if let r = set.rpe {
+                        Text(Fmt.num(r))
+                            .font(.system(size: 8, weight: .heavy))
+                            .padding(.horizontal, 3).padding(.vertical, 1)
+                            .background(Theme.accent, in: Capsule())
+                            .foregroundStyle(.black)
+                            .offset(x: 4, y: 4)
+                    }
+                }
 
             Button {
                 if let p = previous {

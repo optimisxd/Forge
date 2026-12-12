@@ -8,6 +8,7 @@ struct DashboardView: View {
     @Query(sort: \WorkoutSession.startDate, order: .reverse) private var sessions: [WorkoutSession]
     @Query(sort: \WorkoutTemplate.colorIndex) private var templates: [WorkoutTemplate]
     @Query(sort: \BodyEntry.date, order: .reverse) private var bodyEntries: [BodyEntry]
+    @Query private var photos: [ProgressPhoto]
     @AppStorage(Prefs.name) private var name = ""
     @AppStorage(Prefs.goalWeight) private var goalWeight = 0.0
     @AppStorage(Prefs.planName) private var planName = ""
@@ -26,12 +27,17 @@ struct DashboardView: View {
                     ActiveSessionBanner()
                     todayCard
                     weekStrip
+                    coachCard
+                    levelLink
                     HStack(spacing: 12) {
                         weightCard
                         streakCard
                     }
                     lastSessionCard
                     recentPRCard
+                    SectionTitle(title: "Outils Pro", icon: "wrench.and.screwdriver.fill")
+                        .padding(.top, 4)
+                    ToolsGrid()
                     HStack(spacing: 12) {
                         Button { startFree() } label: { Label("Séance libre", systemImage: "plus") }
                             .buttonStyle(SecondaryButtonStyle())
@@ -169,6 +175,34 @@ struct DashboardView: View {
             Text(title).font(.caption2).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Coach & niveau
+
+    @ViewBuilder
+    private var coachCard: some View {
+        if let advice = Trends.deloadAdvice(sessions: sessions) {
+            Card {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "sparkles").font(.title3).foregroundStyle(Theme.accent2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Conseil du coach").font(.headline)
+                        Text(advice).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var levelLink: some View {
+        let ach = Gamification.achievements(sessions: sessions, body: bodyEntries, photos: photos.count, templates: templates)
+        let level = Gamification.level(sessions: sessions, achievements: ach)
+        return NavigationLink {
+            AchievementsView()
+        } label: {
+            LevelCard(level: level, unlockedCount: ach.filter(\.unlocked).count, total: ach.count)
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: Small cards

@@ -19,6 +19,7 @@ struct ProgressTabView: View {
     @Query(sort: \WorkoutSession.startDate, order: .reverse) private var sessions: [WorkoutSession]
     @Query(sort: \BodyEntry.date) private var bodyEntries: [BodyEntry]
     @State private var period: Period = .w12
+    @AppStorage(Prefs.heightCm) private var heightCm = 0.0
     @State private var pattern: MovementPattern?
 
     private var since: Date {
@@ -43,10 +44,16 @@ struct ProgressTabView: View {
                             .padding(.top, 40)
                     } else {
                         scoreCard(progress)
+                        StrengthIndexCard(sessions: sessions)
                         keyLifts(progress)
+                        KeyLiftsPctCard(progress: Stats.progress(sessions: sessions, days: nil))
+                        RankingCard(progress: progress, periodLabel: period.rawValue)
                         exerciseList(progress)
                         consistencyCard
+                        MonthlyVolumeCard(sessions: sessions)
+                        WorkCard(sessions: sessions, entries: bodyEntries, heightCm: heightCm)
                         balanceCard
+                        RelativeStrengthCard(progress: Stats.progress(sessions: sessions, days: nil), entries: bodyEntries)
                         bodyCard
                         prTimelineCard
                     }
