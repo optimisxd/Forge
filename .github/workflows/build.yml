@@ -40,7 +40,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build | tee xcodebuild.log | grep -E "error:|warning: .*deprecated|BUILD (SUCCEEDED|FAILED)" || true
+            build > xcodebuild.log 2>&1 || true
+          grep -E "error:|BUILD (SUCCEEDED|FAILED)" xcodebuild.log | sort -u > errors.txt || true
+          cat errors.txt
           test -d build/Build/Products/Release-iphoneos/Forge.app
 
       - name: Package IPA
@@ -56,6 +58,18 @@ jobs:
         with:
           name: xcodebuild-log
           path: xcodebuild.log
+
+      - name: Publish failure log
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ci-fail-${{ github.run_number }}
+          name: Build ${{ github.run_number }} échoué (log)
+          prerelease: true
+          make_latest: false
+          files: |
+            errors.txt
+            xcodebuild.log
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4

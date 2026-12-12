@@ -13,47 +13,53 @@ struct ActiveWorkoutView: View {
     @State private var restEnd: Date?
     @State private var restTotal = 90
     @State private var restExercise = ""
+    @State private var toast: String?
     @State private var showPicker = false
     @State private var confirmFinish = false
     @State private var confirmDiscard = false
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private var doneSets: Int { session.exercises.flatMap(\.sets).filter(\.isDone).count }
-    private var totalSets: Int { session.exercises.flatMap(\.sets).count }
+    private var allSets: [SetEntry] { session.exercises.flatMap(\.sets).filter { !$0.isWarmup } }
+    private var progress: Double {
+        let total = allSets.count
+        return total == 0 ? 0 : Double(allSets.filter(\.isDone).count) / Double(total)
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 10) {
-                        miniStat("Durée", Fmt.clock(now.timeIntervalSince(session.startDate)))
-                        miniStat("Volume", Fmt.volume(session.volume))
-                        miniStat("Séries", "\(doneSets)/\(totalSets)")
+            ScrollView {
+                VStack(spacing: 14) {
+                    statsHeader
+                    let list = session.sortedExercises
+                    ForEach(list) { entry in
+                        ExerciseCard(
+                            entry: entry,
+                            supersetLabel: supersetLabel(entry, in: list),
+                            last: Stats.lastSets(for: entry.exerciseID, in: history),
+                            onSetDone: { setDone(entry, in: list) },
+                            onRemove: { remove(entry) },
+                            onMove: { delta in move(entry, by: delta) }
+                        )
                     }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                }
-
-                ForEach(session.sortedExercises) { entry in
-                    ExerciseSection(
-                        entry: entry,
-                        previous: Stats.lastSets(for: entry.exerciseID, in: history),
-                        onSetDone: { startRest(for: entry) },
-                        onRemove: { remove(entry) },
-                        onMove: { delta in move(entry, by: delta) }
-                    )
-                }
-
-                Section {
                     Button { showPicker = true } label: {
-                        Label("Ajouter un exercice", systemImage: "plus.circle.fill").font(.headline)
+                        Label("Ajouter un exercice", systemImage: "plus.circle.fill")
                     }
-                    TextField("Notes de séance", text: $session.notes, axis: .vertical)
+                    .buttonStyle(SecondaryButtonStyle())
+
+                    Card {
+                        SectionTitle(title: "Notes de séance", icon: "note.text")
+                        TextField("Sensations, sommeil, douleurs…", text: $session.notes, axis: .vertical)
+                            .lineLimit(2...6)
+                    }
                 }
+                .padding(.horizontal)
+                .padding(.bottom, 120)
             }
             .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom) { restBar }
+            .screenBackground()
+            .safeAreaInset(edge: .bottom) { bottomBar }
+            .overlay(alignment: .top) { toastView }
             .navigationTitle(session.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -62,11 +68,15 @@ struct ActiveWorkoutView: View {
                         Button { router.showWorkout = false } label: { Label("Réduire", systemImage: "chevron.down") }
                         Button(role: .destructive) { confirmDiscard = true } label: { Label("Abandonner la séance", systemImage: "trash") }
                     } label: {
-                        Image(systemName: "chevron.down.circle.fill").font(.title3)
+                        Image(systemName: "chevron.down.circle.fill").font(.title3).foregroundStyle(.secondary)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Terminer") { confirmFinish = true }.bold()
+                    Button { confirmFinish = true } label: {
+                        Text("Terminer").font(.subheadline.bold()).foregroundStyle(.black)
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(Theme.gradient, in: Capsule())
+                    }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -118,21 +128,64 @@ struct ActiveWorkoutView: View {
         }
     }
 
-    // MARK: Rest timer
+    // MARK: Header
+
+    private var statsHeader: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 0) {
+                headerStat(Fmt.clock(now.timeIntervalSince(session.startDate)), "Durée")
+                Divider().frame(height: 30).overlay(Theme.stroke)
+                headerStat(Fmt.volume(session.volume), "Volume")
+                Divider().frame(height: 30).overlay(Theme.stroke)
+                headerStat("\(allSets.filter(\.isDone).count)/\(allSets.count)", "Séries")
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.card2)
+                    Capsule().fill(Theme.gradient).frame(width: max(6, geo.size.width * progress))
+                }
+            }
+            .frame(height: 6)
+            .animation(.easeOut, value: progress)
+        }
+        .padding(16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.stroke))
+    }
+
+    private func headerStat(_ value: String, _ title: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Rest bar
 
     @ViewBuilder
-    private var restBar: some View {
+    private var bottomBar: some View {
         if let end = restEnd {
             let remaining = max(0, end.timeIntervalSince(now))
-            VStack(spacing: 8) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Repos").font(.caption).foregroundStyle(.secondary)
-                        Text(Fmt.clock(remaining)).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle().stroke(Theme.card2, lineWidth: 5)
+                        Circle()
+                            .trim(from: 0, to: restTotal > 0 ? remaining / Double(restTotal) : 0)
+                            .stroke(Theme.gradient, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(.linear(duration: 1), value: remaining)
+                        Image(systemName: "timer").font(.caption.bold())
+                    }
+                    .frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Repos · \(restExercise)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(Fmt.clock(remaining)).font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
                     }
                     Spacer()
-                    Button { adjustRest(-15) } label: { Text("-15").bold().frame(width: 52, height: 40).background(Theme.card2, in: Capsule()) }
-                    Button { adjustRest(15) } label: { Text("+15").bold().frame(width: 52, height: 40).background(Theme.card2, in: Capsule()) }
+                    Button { adjustRest(-15) } label: { Text("−15").bold().frame(width: 48, height: 40).background(Theme.card2, in: Capsule()) }
+                    Button { adjustRest(15) } label: { Text("+15").bold().frame(width: 48, height: 40).background(Theme.card2, in: Capsule()) }
                     Button {
                         restEnd = nil
                         NotificationManager.shared.cancelRest()
@@ -141,21 +194,61 @@ struct ActiveWorkoutView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                ProgressView(value: restTotal > 0 ? 1 - remaining / Double(restTotal) : 1)
-                    .tint(Theme.accent)
             }
-            .padding()
-            .background(.ultraThinMaterial)
+            .padding(14)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.horizontal, 10)
+            .padding(.bottom, 4)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
-    private func startRest(for entry: SessionExercise) {
-        let secs = entry.restSeconds > 0 ? entry.restSeconds : defaultRest
-        restTotal = secs
-        restExercise = entry.exerciseName
-        restEnd = Date.now.addingTimeInterval(TimeInterval(secs))
-        NotificationManager.shared.scheduleRest(seconds: secs, exercise: entry.exerciseName)
+    @ViewBuilder
+    private var toastView: some View {
+        if let toast {
+            Text(toast)
+                .font(.subheadline.bold())
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    // MARK: Logic
+
+    private func supersetLabel(_ entry: SessionExercise, in list: [SessionExercise]) -> String? {
+        guard entry.supersetGroup > 0 else { return nil }
+        let groups = Array(Set(list.map(\.supersetGroup).filter { $0 > 0 })).sorted()
+        let idx = groups.firstIndex(of: entry.supersetGroup) ?? 0
+        let letters = ["A", "B", "C", "D", "E", "F", "G", "H"]
+        return "Superset \(letters[min(idx, letters.count - 1)])"
+    }
+
+    private func setDone(_ entry: SessionExercise, in list: [SessionExercise]) {
         haptic(.success)
+        if entry.supersetGroup > 0 {
+            let group = list.filter { $0.supersetGroup == entry.supersetGroup }
+            if let i = group.firstIndex(where: { $0.id == entry.id }), i < group.count - 1 {
+                showToast("→ Enchaîne : \(group[i + 1].exerciseName)")
+                return
+            }
+            // dernier du superset : repos du dernier, sinon du premier
+            let secs = group.map(\.restSeconds).max() ?? defaultRest
+            startRest(seconds: secs, name: group.first?.exerciseName ?? entry.exerciseName)
+            return
+        }
+        startRest(seconds: entry.restSeconds, name: entry.exerciseName)
+    }
+
+    private func startRest(seconds: Int, name: String) {
+        guard seconds > 0 else { return }
+        withAnimation {
+            restTotal = seconds
+            restExercise = name
+            restEnd = Date.now.addingTimeInterval(TimeInterval(seconds))
+        }
+        NotificationManager.shared.scheduleRest(seconds: seconds, exercise: name)
     }
 
     private func adjustRest(_ delta: Int) {
@@ -172,16 +265,12 @@ struct ActiveWorkoutView: View {
         }
     }
 
-    // MARK: Helpers
-
-    private func miniStat(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            withAnimation { if toast == text { toast = nil } }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func remove(_ entry: SessionExercise) {
@@ -200,81 +289,138 @@ struct ActiveWorkoutView: View {
     }
 }
 
-// MARK: - Exercise section
+// MARK: - Exercise card
 
-struct ExerciseSection: View {
+struct ExerciseCard: View {
     @Environment(\.modelContext) private var context
     @Bindable var entry: SessionExercise
-    let previous: [SetEntry]
+    let supersetLabel: String?
+    let last: [SetEntry]
     var onSetDone: () -> Void
     var onRemove: () -> Void
     var onMove: (Int) -> Void
 
     var body: some View {
-        Section {
-            HStack(spacing: 10) {
-                Text("Série").frame(width: 34)
-                Text("Précéd.").frame(width: 70)
-                Text(entry.isCardio ? "km" : "kg").frame(maxWidth: .infinity)
-                Text(entry.isCardio ? "min" : "reps").frame(maxWidth: .infinity)
-                Image(systemName: "checkmark").frame(width: 36)
+        let sets = entry.sortedSets
+        let lastWorking = last.filter { !$0.isWarmup }
+        let tracking = entry.tracking
+        let allDone = !sets.isEmpty && sets.allSatisfy(\.isDone)
+
+        VStack(alignment: .leading, spacing: 12) {
+            if let supersetLabel {
+                Pill(text: supersetLabel, color: Theme.accent.opacity(0.18), textColor: Theme.accent, icon: "link")
+            }
+            HStack(spacing: 12) {
+                ExerciseIcon(name: entry.exerciseName, muscle: entry.muscle, size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.exerciseName).font(.headline).lineLimit(2)
+                    HStack(spacing: 6) {
+                        if entry.targetReps > 0 || entry.repsMax > 0 || tracking == .bodyweight {
+                            Text("Objectif \(Targets.text(min: entry.targetReps, max: entry.repsMax, tracking: tracking))")
+                        }
+                        if entry.restSeconds > 0 {
+                            Text("· repos \(Fmt.clock(TimeInterval(entry.restSeconds)))")
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if allDone {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.good).font(.title3)
+                }
+                menu
+            }
+
+            if !entry.notes.isEmpty {
+                Label(entry.notes, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+            }
+            if let advice = Coach.advice(name: entry.exerciseName, tracking: tracking, targetReps: entry.targetReps, repsMax: entry.repsMax, last: last) {
+                Label(advice, systemImage: "sparkles")
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.accent2)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            // En-têtes de colonnes
+            HStack(spacing: 8) {
+                Text("SÉRIE").frame(width: 38)
+                Text("PRÉC.").frame(width: 64)
+                if tracking.showsValue { Text(tracking.valueLabel.uppercased()).frame(maxWidth: .infinity) }
+                Text(tracking.countLabel.uppercased()).frame(maxWidth: .infinity)
+                Color.clear.frame(width: 40, height: 1)
             }
             .font(.caption2.bold())
             .foregroundStyle(.secondary)
 
-            let sets = entry.sortedSets
-            let workingPrev = previous.filter { !$0.isWarmup }
             ForEach(Array(sets.enumerated()), id: \.element.id) { index, set in
                 let workingIndex = sets.prefix(index).filter { !$0.isWarmup }.count
                 SetRow(
                     set: set,
                     label: set.isWarmup ? "É" : "\(workingIndex + 1)",
-                    previous: set.isWarmup ? nil : (workingIndex < workingPrev.count ? workingPrev[workingIndex] : nil),
-                    isCardio: entry.isCardio,
+                    previous: set.isWarmup ? nil : (workingIndex < lastWorking.count ? lastWorking[workingIndex] : nil),
+                    tracking: tracking,
                     onDone: onSetDone
                 )
-            }
-            .onDelete { offsets in
-                for i in offsets { context.delete(sets[i]) }
-                try? context.save()
+                .contextMenu {
+                    Button { set.isWarmup.toggle() } label: { Label(set.isWarmup ? "Série de travail" : "Échauffement", systemImage: "flame") }
+                    Button(role: .destructive) {
+                        context.delete(set)
+                        try? context.save()
+                    } label: { Label("Supprimer la série", systemImage: "trash") }
+                }
             }
 
-            HStack {
-                Button {
-                    addSet(warmup: false)
-                } label: {
-                    Label("Série", systemImage: "plus")
+            HStack(spacing: 10) {
+                Button { addSet(warmup: false) } label: {
+                    Label("Série", systemImage: "plus").frame(maxWidth: .infinity).padding(.vertical, 9)
+                        .background(Theme.card2, in: RoundedRectangle(cornerRadius: 10))
                 }
-                Spacer()
-                Button {
-                    addSet(warmup: true)
-                } label: {
-                    Label("Échauffement", systemImage: "flame")
-                }
-                .tint(.yellow)
-            }
-            .buttonStyle(.borderless)
-            .font(.subheadline.bold())
-        } header: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.exerciseName).font(.headline).foregroundStyle(.primary).textCase(nil)
-                    Text("\(entry.muscleRaw) · repos \(Fmt.clock(TimeInterval(entry.restSeconds)))").font(.caption).textCase(nil)
-                }
-                Spacer()
-                Menu {
-                    Menu("Temps de repos") {
-                        ForEach([30, 45, 60, 90, 120, 150, 180, 240, 300], id: \.self) { s in
-                            Button(Fmt.clock(TimeInterval(s))) { entry.restSeconds = s }
-                        }
+                if tracking == .weight {
+                    Button { addSet(warmup: true) } label: {
+                        Label("Échauff.", systemImage: "flame").frame(maxWidth: .infinity).padding(.vertical, 9)
+                            .background(Color.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundStyle(.yellow)
                     }
-                    Button { onMove(-1) } label: { Label("Monter", systemImage: "arrow.up") }
-                    Button { onMove(1) } label: { Label("Descendre", systemImage: "arrow.down") }
-                    Button(role: .destructive) { onRemove() } label: { Label("Retirer l'exercice", systemImage: "trash") }
-                } label: {
-                    Image(systemName: "ellipsis.circle").font(.title3)
+                }
+                if let lastSet = sets.last, !lastSet.isDone || sets.count > 1 {
+                    Button {
+                        context.delete(lastSet)
+                        try? context.save()
+                    } label: {
+                        Image(systemName: "minus").frame(width: 44).padding(.vertical, 9)
+                            .background(Theme.card2, in: RoundedRectangle(cornerRadius: 10))
+                    }
                 }
             }
+            .font(.subheadline.bold())
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(supersetLabel != nil ? Theme.accent.opacity(0.35) : Theme.stroke, lineWidth: supersetLabel != nil ? 1.5 : 1)
+        )
+    }
+
+    private var menu: some View {
+        Menu {
+            Menu("Temps de repos") {
+                ForEach([0, 30, 45, 60, 75, 90, 120, 150, 180, 240], id: \.self) { s in
+                    Button(s == 0 ? "Aucun" : Fmt.clock(TimeInterval(s))) { entry.restSeconds = s }
+                }
+            }
+            Button { onMove(-1) } label: { Label("Monter", systemImage: "arrow.up") }
+            Button { onMove(1) } label: { Label("Descendre", systemImage: "arrow.down") }
+            Button(role: .destructive) { onRemove() } label: { Label("Retirer l'exercice", systemImage: "trash") }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+                .background(Theme.card2, in: Circle())
         }
     }
 
@@ -284,10 +430,9 @@ struct ExerciseSection: View {
         let order = (sorted.map(\.order).max() ?? -1) + 1
         let new = SetEntry(order: order, weight: last?.weight ?? 0, reps: last?.reps ?? 10, isWarmup: warmup)
         if warmup {
-            // les échauffements vont en tête
             for s in sorted { s.order += 1 }
             new.order = 0
-            new.weight = (sorted.first { !$0.isWarmup }?.weight ?? 0) * 0.5
+            new.weight = ((sorted.first { !$0.isWarmup }?.weight ?? 0) * 0.5).rounded()
         }
         entry.sets.append(new)
         try? context.save()
@@ -298,59 +443,63 @@ struct SetRow: View {
     @Bindable var set: SetEntry
     let label: String
     let previous: SetEntry?
-    let isCardio: Bool
+    let tracking: Tracking
     var onDone: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button { set.isWarmup.toggle() } label: {
-                Text(label)
-                    .font(.subheadline.bold())
-                    .frame(width: 34, height: 30)
-                    .background(set.isWarmup ? Color.yellow.opacity(0.25) : Theme.card2, in: RoundedRectangle(cornerRadius: 8))
-                    .foregroundStyle(set.isWarmup ? .yellow : .primary)
-            }
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.subheadline.bold())
+                .frame(width: 38, height: 34)
+                .background(set.isWarmup ? Color.yellow.opacity(0.18) : Theme.card2, in: RoundedRectangle(cornerRadius: 9))
+                .foregroundStyle(set.isWarmup ? .yellow : .primary)
+
             Button {
                 if let p = previous {
                     set.weight = p.weight
                     set.reps = p.reps
                 }
             } label: {
-                Text(previous.map { "\(Fmt.num($0.weight))×\($0.reps)" } ?? "—")
-                    .font(.caption)
+                Text(previous.map { Stats.setText($0, tracking) } ?? "—")
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .frame(width: 70)
+                    .frame(width: 64)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.6)
             }
-            TextField(isCardio ? "km" : "kg", value: $set.weight, format: .number)
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.center)
-                .padding(.vertical, 6)
-                .background(Theme.card2, in: RoundedRectangle(cornerRadius: 8))
-                .frame(maxWidth: .infinity)
-            TextField(isCardio ? "min" : "reps", value: $set.reps, format: .number)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.center)
-                .padding(.vertical, 6)
-                .background(Theme.card2, in: RoundedRectangle(cornerRadius: 8))
-                .frame(maxWidth: .infinity)
+            .buttonStyle(.plain)
+
+            if tracking.showsValue {
+                field(TextField("0", value: $set.weight, format: .number).keyboardType(.decimalPad))
+            }
+            field(TextField("0", value: $set.reps, format: .number).keyboardType(.numberPad))
+
             Button {
-                set.isDone.toggle()
+                withAnimation(.snappy) { set.isDone.toggle() }
                 if set.isDone {
                     hideKeyboard()
                     onDone()
                 }
             } label: {
-                Image(systemName: set.isDone ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(set.isDone ? Theme.good : .secondary)
-                    .frame(width: 36)
+                Image(systemName: "checkmark")
+                    .font(.headline)
+                    .foregroundStyle(set.isDone ? .black : .secondary)
+                    .frame(width: 40, height: 34)
+                    .background(set.isDone ? AnyShapeStyle(Theme.good) : AnyShapeStyle(Theme.card2), in: RoundedRectangle(cornerRadius: 9))
             }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.borderless)
-        .monospacedDigit()
-        .listRowBackground(set.isDone ? Theme.good.opacity(0.12) : Color(white: 0.09))
+        .padding(4)
+        .background(set.isDone ? Theme.good.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func field<V: View>(_ v: V) -> some View {
+        v
+            .multilineTextAlignment(.center)
+            .font(.body.bold().monospacedDigit())
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .background(Theme.card2, in: RoundedRectangle(cornerRadius: 9))
     }
 }
 
@@ -393,8 +542,9 @@ struct ExercisePickerView: View {
                     Button {
                         toggleSelection(e.uuid)
                     } label: {
-                        HStack {
-                            VStack(alignment: .leading) {
+                        HStack(spacing: 12) {
+                            ExerciseIcon(name: e.name, muscle: e.muscle, size: 38)
+                            VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 4) {
                                     Text(e.name).foregroundStyle(.primary)
                                     if e.isFavorite { Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow) }
@@ -404,12 +554,16 @@ struct ExercisePickerView: View {
                             Spacer()
                             if let i = selected.firstIndex(of: e.uuid) {
                                 Text("\(i + 1)").font(.caption.bold()).foregroundStyle(.black)
-                                    .frame(width: 24, height: 24).background(Theme.accent, in: Circle())
+                                    .frame(width: 26, height: 26).background(Theme.accent, in: Circle())
+                            } else {
+                                Circle().stroke(Theme.card2, lineWidth: 2).frame(width: 26, height: 26)
                             }
                         }
                     }
+                    .listRowBackground(Theme.card)
                 }
             }
+            .screenBackground()
             .searchable(text: $search, prompt: "Rechercher un exercice")
             .navigationTitle("Exercices")
             .navigationBarTitleDisplayMode(.inline)
@@ -421,6 +575,7 @@ struct ExercisePickerView: View {
                         onPick(picked)
                         dismiss()
                     }
+                    .bold()
                     .disabled(selected.isEmpty)
                 }
                 ToolbarItem(placement: .bottomBar) {
@@ -437,9 +592,9 @@ struct MuscleFilterBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip("Tous", selected: selection == nil) { selection = nil }
+                chip("Tous", color: Theme.accent, selected: selection == nil) { selection = nil }
                 ForEach(MuscleGroup.allCases) { m in
-                    chip(m.rawValue, selected: selection == m) { selection = (selection == m ? nil : m) }
+                    chip(m.rawValue, color: Theme.muscle(m), selected: selection == m) { selection = (selection == m ? nil : m) }
                 }
             }
             .padding(.horizontal, 4)
@@ -447,12 +602,12 @@ struct MuscleFilterBar: View {
         }
     }
 
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func chip(_ title: String, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.subheadline.bold())
                 .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(selected ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.card2), in: Capsule())
+                .background(selected ? color : Theme.card2, in: Capsule())
                 .foregroundStyle(selected ? Color.black : Color.primary)
         }
         .buttonStyle(.plain)

@@ -109,6 +109,11 @@ struct SettingsView: View {
                         ShareLink("Partager les séances (CSV)", item: url)
                         ShareLink("Partager les mesures (CSV)", item: Exporter.bodyURL)
                     }
+                    Button("Réinstaller le Protocole 2") {
+                        Seed.installProtocol2(context)
+                        NotificationManager.shared.rescheduleAll(context: context)
+                        message = "Routines du Protocole 2 ajoutées."
+                    }
                     Button("Restaurer les exercices par défaut") {
                         let n = Seed.restoreMissing(context)
                         message = n == 0 ? "Tous les exercices par défaut sont déjà là." : "\(n) exercice(s) ajouté(s)."
@@ -122,6 +127,8 @@ struct SettingsView: View {
                     Text("Tes données restent sur ton iPhone. Le re-signement de l'app (AltStore) ne les efface pas.")
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Réglages")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -175,6 +182,7 @@ struct SettingsView: View {
             try context.delete(model: BodyEntry.self)
             try context.delete(model: Exercise.self)
             try context.save()
+            UserDefaults.standard.set(false, forKey: Seed.v2Key)
             Seed.seedIfNeeded(context)
             message = "Données effacées. Les exercices et routines par défaut ont été recréés."
         } catch {

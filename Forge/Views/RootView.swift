@@ -6,23 +6,31 @@ struct RootView: View {
     @Query(filter: #Predicate<WorkoutSession> { $0.isActive == true }) private var active: [WorkoutSession]
     @Query(sort: \WorkoutSession.startDate, order: .reverse) private var allSessions: [WorkoutSession]
 
+    init() {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithDefaultBackground()
+        appearance.backgroundColor = UIColor(red: 0.05, green: 0.05, blue: 0.06, alpha: 0.92)
+        UITabBar.appearance().standardAppearance = appearance
+        UITabBar.appearance().scrollEdgeAppearance = appearance
+    }
+
     var body: some View {
         @Bindable var router = router
         TabView(selection: $router.tab) {
             DashboardView()
                 .tabItem { Label("Accueil", systemImage: "house.fill") }
                 .tag(AppTab.home)
-            SessionsView()
-                .tabItem { Label("Séances", systemImage: "dumbbell.fill") }
-                .tag(AppTab.sessions)
             PlanView()
                 .tabItem { Label("Programme", systemImage: "calendar") }
                 .tag(AppTab.plan)
+            ProgressTabView()
+                .tabItem { Label("Progression", systemImage: "chart.line.uptrend.xyaxis") }
+                .tag(AppTab.progress)
             BodyView()
                 .tabItem { Label("Corps", systemImage: "figure.arms.open") }
                 .tag(AppTab.body)
             ReportView()
-                .tabItem { Label("Bilan", systemImage: "chart.bar.xaxis") }
+                .tabItem { Label("Bilan", systemImage: "list.bullet.clipboard") }
                 .tag(AppTab.report)
         }
         .fullScreenCover(isPresented: Binding(
@@ -54,22 +62,38 @@ struct ActiveSessionBanner: View {
             Button {
                 router.showWorkout = true
             } label: {
-                HStack {
-                    Image(systemName: "play.circle.fill").font(.title2)
-                    VStack(alignment: .leading) {
-                        Text("Séance en cours").font(.caption).opacity(0.8)
+                HStack(spacing: 12) {
+                    Image(systemName: "play.fill")
+                        .font(.headline)
+                        .frame(width: 38, height: 38)
+                        .background(.black.opacity(0.15), in: Circle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Séance en cours").font(.caption).opacity(0.75)
                         Text(s.name).font(.headline)
                     }
                     Spacer()
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text(Fmt.clock(Date.now.timeIntervalSince(s.startDate))).monospacedDigit().font(.headline)
+                        Text(Fmt.clock(Date.now.timeIntervalSince(s.startDate))).monospacedDigit().font(.title3.bold())
                     }
                 }
                 .foregroundStyle(.black)
                 .padding(14)
-                .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .buttonStyle(.plain)
         }
     }
+}
+
+/// Fond de page commun
+struct ScreenBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background(Theme.bg.ignoresSafeArea())
+    }
+}
+
+extension View {
+    func screenBackground() -> some View { modifier(ScreenBackground()) }
 }

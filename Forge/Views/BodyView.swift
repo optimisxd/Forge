@@ -174,6 +174,7 @@ struct BodyView: View {
                     }
                 }
             }
+            .screenBackground()
             .navigationTitle("Corps")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

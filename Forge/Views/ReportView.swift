@@ -4,10 +4,11 @@ import Charts
 
 struct ReportView: View {
     @Query(sort: \WorkoutSession.startDate, order: .reverse) private var sessions: [WorkoutSession]
-    @Query(sort: \WorkoutTemplate.name) private var templates: [WorkoutTemplate]
+    @Query(sort: \WorkoutTemplate.colorIndex) private var templates: [WorkoutTemplate]
     @Query(sort: \BodyEntry.date, order: .reverse) private var bodyEntries: [BodyEntry]
     @State private var weekStart = Stats.startOfWeek(.now)
     @State private var trendMetric = 0
+    @State private var mode = 0
 
     private var isCurrentWeek: Bool { weekStart >= Stats.startOfWeek(.now) }
 
@@ -20,6 +21,14 @@ struct ReportView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    Picker("Vue", selection: $mode) {
+                        Text("Bilan de la semaine").tag(0)
+                        Text("Historique").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    if mode == 1 {
+                        HistoryList()
+                    } else {
                     weekHeader
                     verdictCard(report, prev)
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
@@ -40,13 +49,14 @@ struct ReportView: View {
                         Card {
                             Label("Records battus", systemImage: "trophy.fill").font(.headline).foregroundStyle(.yellow)
                             ForEach(report.prs) { pr in
-                                HStack {
+                                HStack(spacing: 12) {
+                                    ExerciseIcon(name: pr.name, muscle: pr.muscle, size: 34)
                                     VStack(alignment: .leading) {
                                         Text(pr.name).font(.subheadline.bold())
-                                        Text("\(Fmt.num(pr.weight)) kg × \(pr.reps) · 1RM≈ \(Fmt.num(pr.e1RM, digits: 0))").font(.caption).foregroundStyle(.secondary)
+                                        Text("\(Stats.perfText(pr.previous, pr.tracking)) → \(Stats.perfText(pr.value, pr.tracking))").font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    DeltaLabel(value: pr.e1RM - pr.previous, unit: "kg")
+                                    DeltaLabel(value: pr.value - pr.previous, unit: pr.tracking == .weight ? "kg" : "")
                                 }
                             }
                         }
@@ -83,6 +93,7 @@ struct ReportView: View {
                                 } label: {
                                     SessionRow(session: s).foregroundStyle(.primary)
                                 }
+                                .buttonStyle(.plain)
                                 if s.id != report.sessions.last?.id { Divider() }
                             }
                         }
@@ -92,10 +103,11 @@ struct ReportView: View {
                         Label("Partager le bilan", systemImage: "square.and.arrow.up")
                             .frame(maxWidth: .infinity).padding().background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
                     }
+                    }
                 }
                 .padding()
             }
-            .background(Color.black)
+            .screenBackground()
             .navigationTitle("Bilan")
         }
     }
@@ -226,7 +238,7 @@ struct ReportView: View {
         t += "• Volume : \(Fmt.volume(r.volume)) (\(deltaPct(r.volume, p.volume)))\n"
         t += "• Séries : \(r.sets) · Reps : \(r.reps) · Temps : \(Fmt.duration(r.duration))\n"
         if let w = r.weightEnd { t += "• Poids : \(Fmt.kg(w))\(r.weightDelta.map { " (\(Fmt.signed($0, unit: "kg")))" } ?? "")\n" }
-        for pr in r.prs { t += "🏆 \(pr.name) : \(Fmt.num(pr.weight)) kg × \(pr.reps)\n" }
+        for pr in r.prs { t += "🏆 \(pr.name) : \(Stats.perfText(pr.value, pr.tracking))\n" }
         return t
     }
 }

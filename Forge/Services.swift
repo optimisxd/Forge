@@ -6,7 +6,7 @@ import UserNotifications
 // MARK: - Navigation
 
 enum AppTab: Hashable {
-    case home, sessions, plan, body, report
+    case home, plan, progress, body, report
 }
 
 @Observable
@@ -25,12 +25,17 @@ enum WorkoutFactory {
         context.insert(session)
         if let template {
             for item in template.sortedItems {
-                let entry = SessionExercise(order: item.order, exerciseID: item.exerciseID, name: item.exerciseName, muscleRaw: item.muscleRaw, rest: item.restSeconds)
+                let entry = SessionExercise(order: item.order, exerciseID: item.exerciseID, name: item.exerciseName, muscleRaw: item.muscleRaw,
+                                            rest: item.restSeconds, tracking: item.tracking, superset: item.supersetGroup,
+                                            targetReps: item.targetReps, repsMax: item.repsMax)
+                entry.notes = item.notes
                 session.exercises.append(entry)
                 let prev = Stats.lastSets(for: item.exerciseID, in: history).filter { !$0.isWarmup }
                 for i in 0..<max(1, item.targetSets) {
                     let p = i < prev.count ? prev[i] : prev.last
-                    entry.sets.append(SetEntry(order: i, weight: p?.weight ?? 0, reps: p?.reps ?? item.targetReps))
+                    let weight = p?.weight ?? item.targetWeight
+                    let reps = p?.reps ?? (item.targetReps > 0 ? item.targetReps : 10)
+                    entry.sets.append(SetEntry(order: i, weight: weight, reps: reps))
                 }
             }
         }
@@ -43,7 +48,10 @@ enum WorkoutFactory {
         let session = WorkoutSession(name: old.name, templateID: old.templateID)
         context.insert(session)
         for e in old.sortedExercises {
-            let entry = SessionExercise(order: e.order, exerciseID: e.exerciseID, name: e.exerciseName, muscleRaw: e.muscleRaw, rest: e.restSeconds)
+            let entry = SessionExercise(order: e.order, exerciseID: e.exerciseID, name: e.exerciseName, muscleRaw: e.muscleRaw,
+                                        rest: e.restSeconds, tracking: e.tracking, superset: e.supersetGroup,
+                                        targetReps: e.targetReps, repsMax: e.repsMax)
+            entry.notes = e.notes
             session.exercises.append(entry)
             for s in e.sortedSets {
                 entry.sets.append(SetEntry(order: s.order, weight: s.weight, reps: s.reps, isWarmup: s.isWarmup))
@@ -57,13 +65,21 @@ enum WorkoutFactory {
     static func addExercises(_ exercises: [Exercise], to session: WorkoutSession, history: [WorkoutSession], defaultRest: Int) {
         var order = (session.exercises.map(\.order).max() ?? -1) + 1
         for ex in exercises {
-            let entry = SessionExercise(order: order, exerciseID: ex.uuid, name: ex.name, muscleRaw: ex.muscleRaw, rest: defaultRest)
+            let t = ex.tracking
+            let entry = SessionExercise(order: order, exerciseID: ex.uuid, name: ex.name, muscleRaw: ex.muscleRaw,
+                                        rest: (t == .activity || t == .cardio) ? 0 : defaultRest, tracking: t)
             session.exercises.append(entry)
             let prev = Stats.lastSets(for: ex.uuid, in: history).filter { !$0.isWarmup }
-            let n = max(prev.count, ex.isCardio ? 1 : 3)
+            let n = max(prev.count, (t == .activity || t == .cardio) ? 1 : 3)
             for i in 0..<n {
                 let p = i < prev.count ? prev[i] : prev.last
-                entry.sets.append(SetEntry(order: i, weight: p?.weight ?? 0, reps: p?.reps ?? (ex.isCardio ? 30 : 10)))
+                let defaultCount: Int
+                switch t {
+                case .time: defaultCount = 30
+                case .cardio, .activity: defaultCount = 30
+                default: defaultCount = 10
+                }
+                entry.sets.append(SetEntry(order: i, weight: p?.weight ?? 0, reps: p?.reps ?? defaultCount))
             }
             order += 1
         }
@@ -215,7 +231,7 @@ enum Exporter {
         for ses in sessions where !ses.isActive {
             for e in ses.sortedExercises {
                 for (i, set) in e.sortedSets.enumerated() where set.isDone {
-                    let e1 = Stats.e1RM(weight: set.weight, reps: set.reps)
+                    let e1 = e.tracking == .weight ? Stats.e1RM(weight: set.weight, reps: set.reps) : 0
                     s += "\(iso.string(from: ses.startDate));\(ses.name);\(e.exerciseName);\(e.muscleRaw);\(i + 1);\(set.weight);\(set.reps);\(set.isWarmup ? 1 : 0);\(String(format: "%.1f", e1))\n"
                 }
             }

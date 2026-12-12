@@ -102,7 +102,7 @@ enum Seed {
         ("Crunch", .abs, .bodyweight, "Enroule le buste, bas du dos au sol."),
         ("Crunch poulie", .abs, .cable, "À genoux, enroule le buste vers le sol."),
         ("Relevé de jambes suspendu", .abs, .bodyweight, "Suspendu, monte les jambes sans balancer."),
-        ("Ab wheel", .abs, .other, "Gainage serré, roule loin sans cambrer."),
+        ("Ab wheel", .abs, .bodyweight, "Gainage serré, roule loin sans cambrer."),
         ("Gainage", .abs, .bodyweight, "Planche sur les avant-bras. Reps = secondes."),
         ("Gainage latéral", .abs, .bodyweight, "Sur le côté, hanches hautes. Reps = secondes."),
         ("Russian twist", .abs, .bodyweight, "Pieds décollés, rotation du buste."),
@@ -122,19 +122,27 @@ enum Seed {
         ("Burpees", .fullBody, .bodyweight, "Pompe, saut, enchaîné sans pause."),
         ("Épaulé (clean)", .fullBody, .barbell, "Extension explosive, réception en front squat."),
         ("Thruster", .fullBody, .barbell, "Front squat enchaîné avec un développé."),
+
+        // Ajouts Protocole 2
+        ("Développé militaire haltères", .shoulders, .dumbbell, "Assis ou debout, haltères à hauteur d'oreilles, pousse au-dessus de la tête sans cambrer."),
+        ("Extension triceps", .triceps, .cable, "Coudes fixes le long du corps, extension complète, contrôle la remontée."),
+        ("Relevés de jambes", .abs, .bodyweight, "Allongé, mains sous les fesses, monte les jambes tendues sans décoller le bas du dos."),
+        ("Shrugs barre", .back, .barbell, "Barre devant les cuisses, monte les épaules vers les oreilles, pause 1 s."),
+        ("Curl haltères alterné", .biceps, .dumbbell, "Un bras après l'autre, supination en montant, pas d'élan."),
+        ("Pompes déclinées", .chest, .bodyweight, "Pieds surélevés sur un banc, corps gainé, haut des pecs."),
+        ("Curl poignet haltères", .forearms, .dumbbell, "Avant-bras posés, haltères légers, flexion des poignets sur toute l'amplitude."),
+        ("Basket", .cardio, .other, "Séance de sport / basket. Note la durée en minutes."),
     ]
 
     static func seedIfNeeded(_ context: ModelContext) {
         let count = (try? context.fetchCount(FetchDescriptor<Exercise>())) ?? 0
-        guard count == 0 else { return }
-        var byName: [String: Exercise] = [:]
-        for d in exercises {
-            let e = Exercise(name: d.0, muscle: d.1, equipment: d.2, instructions: d.3)
-            context.insert(e)
-            byName[d.0] = e
+        if count == 0 {
+            for d in exercises {
+                context.insert(Exercise(name: d.0, muscle: d.1, equipment: d.2, instructions: d.3))
+            }
+            try? context.save()
         }
-        seedTemplates(context, byName: byName)
-        try? context.save()
+        migrateV2(context)
     }
 
     /// Ajoute les exercices par défaut manquants (sans doublons)
@@ -149,40 +157,74 @@ enum Seed {
         return added
     }
 
-    private static func seedTemplates(_ context: ModelContext, byName: [String: Exercise]) {
-        let defs: [(String, Set<Int>, [(String, Int, Int, Int)])] = [
-            ("Push", [2, 5], [
-                ("Développé couché", 4, 8, 150),
-                ("Développé incliné haltères", 3, 10, 120),
-                ("Développé haltères assis", 3, 10, 120),
-                ("Élévations latérales", 4, 15, 60),
-                ("Extension poulie corde", 3, 12, 60),
-                ("Extension nuque haltère", 3, 12, 60),
+    // MARK: - Protocole 2
+
+    static let v2Key = "seed.protocol2"
+
+    static func migrateV2(_ context: ModelContext) {
+        guard !UserDefaults.standard.bool(forKey: v2Key) else { return }
+        _ = restoreMissing(context)
+        // Retire les routines d'exemple de la v1
+        let old = (try? context.fetch(FetchDescriptor<WorkoutTemplate>())) ?? []
+        for t in old where ["Push", "Pull", "Jambes"].contains(t.name) {
+            context.delete(t)
+        }
+        installProtocol2(context)
+        UserDefaults.standard.set(true, forKey: v2Key)
+    }
+
+    /// (exercice, séries, reps min, reps max, repos, charge, superset, note)
+    typealias Item = (String, Int, Int, Int, Int, Double, Int, String)
+
+    static func installProtocol2(_ context: ModelContext) {
+        let all = (try? context.fetch(FetchDescriptor<Exercise>())) ?? []
+        var byName: [String: Exercise] = [:]
+        for e in all { byName[e.name] = e }
+
+        let d = UserDefaults.standard
+        d.set("Protocole 2 : Routine scolaire", forKey: Prefs.planName)
+        d.set("Maintien et progression durable. Adapté à la fatigue scolaire. 2 jours poids / 1 jour poids du corps.", forKey: Prefs.planGoal)
+        d.set("Repos — focus devoirs et récupération.", forKey: Prefs.dayNote(3))
+        d.set("Repos — récupération nerveuse, sommeil prioritaire.", forKey: Prefs.dayNote(7))
+
+        let routines: [(String, String, Set<Int>, Int, String, [Item])] = [
+            ("Push optimisé", "Poids", [2], 0, "figure.strengthtraining.traditional", [
+                ("Développé couché", 4, 5, 8, 180, 65, 0, ""),
+                ("Développé militaire haltères", 3, 8, 10, 120, 15, 0, "15 kg par haltère"),
+                ("Élévations latérales", 2, 15, 0, 0, 0, 1, "Superset avec l'extension triceps"),
+                ("Extension triceps", 2, 12, 15, 75, 0, 1, ""),
+                ("Écarté haltères", 3, 12, 0, 75, 0, 0, "Centre des pecs"),
             ]),
-            ("Pull", [3, 6], [
-                ("Tractions pronation", 4, 8, 150),
-                ("Rowing barre", 4, 8, 120),
-                ("Tirage horizontal poulie", 3, 12, 90),
-                ("Face pull", 3, 15, 60),
-                ("Curl barre EZ", 3, 10, 60),
-                ("Curl marteau", 3, 12, 60),
+            ("Core", "En rentrant", [4], 3, "figure.core.training", [
+                ("Relevés de jambes", 3, 15, 20, 60, 0, 0, ""),
+                ("Gainage", 3, 60, 0, 60, 0, 0, "Gainage frontal"),
             ]),
-            ("Jambes", [7], [
-                ("Squat barre", 4, 6, 180),
-                ("Soulevé de terre roumain", 3, 10, 150),
-                ("Presse à cuisses", 3, 12, 120),
-                ("Leg curl assis", 3, 12, 90),
-                ("Mollets debout", 4, 15, 60),
-                ("Relevé de jambes suspendu", 3, 12, 60),
+            ("Basket", "Gym scolaire", [5], 5, "figure.basketball", [
+                ("Basket", 1, 60, 0, 0, 0, 0, ""),
+            ]),
+            ("Pull optimisé", "Poids", [6], 1, "figure.rower", [
+                ("Tractions pronation", 4, 6, 8, 150, 0, 0, "Ou lat pulldown (tirage vertical poulie)"),
+                ("Rowing barre", 4, 8, 10, 120, 0, 0, "Barre penché ou haltère"),
+                ("Shrugs barre", 3, 12, 15, 0, 0, 1, "Superset avec le face pull"),
+                ("Face pull", 3, 15, 0, 75, 0, 1, "Ou oiseau"),
+                ("Curl haltères alterné", 3, 8, 10, 75, 0, 0, ""),
+            ]),
+            ("Entretien poids du corps", "Rapide · 20 min", [1], 2, "figure.strengthtraining.functional", [
+                ("Pompes", 3, 0, 0, 60, 0, 0, "3 s à la descente"),
+                ("Pompes déclinées", 3, 0, 0, 60, 0, 0, ""),
+                ("Gainage latéral", 3, 30, 0, 30, 0, 0, "Par côté"),
+                ("Curl poignet haltères", 3, 15, 20, 45, 0, 0, "Haltères légers"),
             ]),
         ]
-        for (name, days, items) in defs {
-            let t = WorkoutTemplate(name: name, weekdays: days)
+
+        for r in routines {
+            let t = WorkoutTemplate(name: r.0, notes: r.1, weekdays: r.2, colorIndex: r.3, symbol: r.4)
             context.insert(t)
-            for (i, it) in items.enumerated() {
+            for (i, it) in r.5.enumerated() {
                 guard let ex = byName[it.0] else { continue }
-                t.items.append(TemplateItem(order: i, exercise: ex, sets: it.1, reps: it.2, rest: it.3))
+                t.items.append(TemplateItem(order: i, exercise: ex, sets: it.1, reps: it.2, repsMax: it.3, rest: it.4, weight: it.5, superset: it.6, notes: it.7))
             }
         }
+        try? context.save()
     }
 }
