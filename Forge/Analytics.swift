@@ -20,7 +20,7 @@ struct BodyAnalysis {
         // dernière valeur connue de chaque mesure
         let sorted = entries.sorted { $0.date > $1.date }
         func last(_ kp: KeyPath<BodyEntry, Double?>) -> Double? { sorted.lazy.compactMap { $0[keyPath: kp] }.first }
-        self.heightCm = heightCm
+        self.heightCm = last(\.height) ?? heightCm
         self.weight = last(\.weight)
         self.measuredBodyFat = last(\.bodyFat)
         self.waist = last(\.waist)

@@ -157,6 +157,7 @@ final class BodyEntry {
     var neck: Double?
     var calves: Double?
     var shoulders: Double?
+    var height: Double?
     var wrist: Double?
     var ankle: Double?
     var forearms: Double?

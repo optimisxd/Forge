@@ -29,17 +29,20 @@ struct SettingsView: View {
     @State private var exportURL: URL?
     @State private var message: String?
     @State private var confirmWipe = false
+    @State private var editHeight = false
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Profil") {
                     TextField("Prénom", text: $name)
-                    HStack {
-                        Text("Taille")
-                        Spacer()
-                        TextField("cm", value: $heightCm, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80)
-                        Text("cm").foregroundStyle(.secondary)
+                    Button { editHeight = true } label: {
+                        HStack {
+                            Text("Taille").foregroundStyle(.primary)
+                            Spacer()
+                            Text(heightCm > 0 ? "\(Fmt.num(heightCm)) cm" : "À renseigner").foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
                     }
                     HStack {
                         Text("Année de naissance")
@@ -139,6 +142,7 @@ struct SettingsView: View {
                 }
             }
             .onAppear(perform: refreshAuth)
+            .sheet(isPresented: $editHeight) { HeightEditSheet() }
             .onDisappear {
                 NotificationManager.shared.rescheduleAll(context: context)
             }

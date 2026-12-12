@@ -4,6 +4,7 @@ import Charts
 
 enum BodyMetric: String, CaseIterable, Identifiable {
     case weight = "Poids"
+    case height = "Taille"
     case bodyFat = "Masse grasse"
     case leanMass = "Masse maigre"
     case ffmi = "FFMI"
@@ -28,6 +29,7 @@ enum BodyMetric: String, CaseIterable, Identifiable {
     var unit: String {
         switch self {
         case .weight, .leanMass: return "kg"
+        case .height: return "cm"
         case .bodyFat, .navyBF: return "%"
         case .bmi, .ffmi, .whtr, .adonis: return ""
         default: return "cm"
@@ -43,6 +45,7 @@ enum BodyMetric: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .weight: return "scalemass.fill"
+        case .height: return "ruler"
         case .bodyFat, .navyBF: return "drop.fill"
         case .leanMass: return "bolt.heart.fill"
         case .ffmi: return "figure.strengthtraining.traditional"
@@ -60,6 +63,7 @@ enum BodyMetric: String, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .weight: return .cyan
+        case .height: return .mint
         case .bodyFat, .navyBF: return .yellow
         case .leanMass, .ffmi: return Theme.good
         case .bmi, .whtr, .adonis: return .purple
@@ -69,18 +73,20 @@ enum BodyMetric: String, CaseIterable, Identifiable {
 
     static var inputs: [BodyMetric] { allCases.filter { !$0.isDerived } }
 
-    func value(_ e: BodyEntry, heightCm: Double, male: Bool = true) -> Double? {
+    func value(_ e: BodyEntry, heightCm profileHeight: Double, male: Bool = true) -> Double? {
+        let heightCm = e.height ?? profileHeight
         switch self {
         case .weight: return e.weight
+        case .height: return e.height
         case .bodyFat: return e.bodyFat
         case .leanMass:
-            guard let w = e.weight, let bf = e.bodyFat ?? BodyMetric.navyBF.value(e, heightCm: heightCm, male: male) else { return nil }
+            guard let w = e.weight, let bf = e.bodyFat ?? BodyMetric.navyBF.value(e, heightCm: profileHeight, male: male) else { return nil }
             return w * (1 - bf / 100)
         case .bmi:
             guard let w = e.weight else { return nil }
             return Stats.bmi(weight: w, heightCm: heightCm)
         case .ffmi:
-            guard let w = e.weight, let bf = e.bodyFat ?? BodyMetric.navyBF.value(e, heightCm: heightCm, male: male) else { return nil }
+            guard let w = e.weight, let bf = e.bodyFat ?? BodyMetric.navyBF.value(e, heightCm: profileHeight, male: male) else { return nil }
             return Stats.ffmi(weight: w, bodyFat: bf, heightCm: heightCm)
         case .navyBF:
             guard heightCm > 0, let w = e.waist, let n = e.neck, w > n else { return nil }
@@ -115,6 +121,7 @@ enum BodyMetric: String, CaseIterable, Identifiable {
     func set(_ e: BodyEntry, _ v: Double?) {
         switch self {
         case .weight: e.weight = v
+        case .height: e.height = v
         case .bodyFat: e.bodyFat = v
         case .waist: e.waist = v
         case .chest: e.chest = v
@@ -134,6 +141,7 @@ enum BodyMetric: String, CaseIterable, Identifiable {
     var hint: String {
         switch self {
         case .weight: return "Le matin, à jeun, après les toilettes"
+        case .height: return "Pieds nus, dos contre un mur, le matin"
         case .bodyFat: return "Balance à impédance, pince ou DEXA"
         case .waist: return "Au niveau du nombril, ventre relâché"
         case .chest: return "Sous les aisselles, au niveau des tétons"
@@ -181,6 +189,7 @@ struct BodyView: View {
 
     private func latest(_ m: BodyMetric) -> (Double, Double?)? {
         let vals = entries.compactMap { e in m.value(e, heightCm: heightCm, male: male) }
+        if m == .height && vals.isEmpty && heightCm > 0 { return (heightCm, nil) }
         guard let first = vals.first else { return nil }
         let prev = vals.dropFirst().first
         return (first, prev.map { first - $0 })
@@ -404,6 +413,7 @@ struct MetricTile: View {
 struct MorphologyCard: View {
     let analysis: BodyAnalysis
     @State private var expanded = false
+    @State private var editHeight = false
 
     var body: some View {
         let a = analysis
@@ -415,11 +425,19 @@ struct MorphologyCard: View {
                         .font(.title2.bold())
                 }
                 Spacer()
-                Image(systemName: "figure.stand").font(.system(size: 34)).foregroundStyle(Theme.gradient)
+                Button { editHeight = true } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "figure.stand").font(.system(size: 30)).foregroundStyle(Theme.gradient)
+                        Text(a.hasHeight ? "Modifier" : "Ajouter").font(.caption2.bold()).foregroundStyle(Theme.accent)
+                    }
+                    .padding(8)
+                    .background(Theme.card2.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
             }
 
             if !a.hasHeight {
-                Text("Ajoute ta taille dans Réglages pour débloquer l'IMC, le FFMI, la masse grasse estimée, ton potentiel musculaire et les calculs ajustés à ta taille.")
+                Text("Ajoute ta taille (bouton à droite) pour débloquer l'IMC, le FFMI, la masse grasse estimée, ton potentiel musculaire et les calculs ajustés à ta taille.")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
@@ -510,6 +528,7 @@ struct MorphologyCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.stroke))
+        .sheet(isPresented: $editHeight) { HeightEditSheet().presentationDetents([.large]) }
     }
 
     private func gauge(_ title: String, _ value: String, _ sub: String, color: Color) -> some View {
@@ -545,13 +564,14 @@ struct BodyEntryEditView: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \BodyEntry.date, order: .reverse) private var entries: [BodyEntry]
     let entry: BodyEntry?
+    @AppStorage(Prefs.heightCm) private var profileHeight = 0.0
 
     @State private var date = Date()
     @State private var values: [BodyMetric: String] = [:]
     @State private var notes = ""
     @State private var loaded = false
 
-    private let mainMetrics: [BodyMetric] = [.weight, .bodyFat]
+    private let mainMetrics: [BodyMetric] = [.weight, .height, .bodyFat]
     private let girth: [BodyMetric] = [.waist, .chest, .shoulders, .arms, .forearms, .thighs, .calves, .hips, .neck]
     private let skeleton: [BodyMetric] = [.wrist, .ankle]
 
@@ -606,7 +626,9 @@ struct BodyEntryEditView: View {
 
     private func placeholder(_ m: BodyMetric) -> String {
         let last = entries.first { $0 !== entry && m.value($0, heightCm: 0) != nil }
-        return last.flatMap { m.value($0, heightCm: 0) }.map { Fmt.num($0) } ?? "—"
+        if let v = last.flatMap({ m.value($0, heightCm: 0) }) { return Fmt.num(v) }
+        if m == .height && profileHeight > 0 { return Fmt.num(profileHeight) }
+        return "—"
     }
 
     private func load() {
@@ -630,7 +652,84 @@ struct BodyEntryEditView: View {
             m.set(e, Fmt.parse(values[m] ?? ""))
         }
         try? context.save()
+        HeightSync.syncProfile(context: context)
         WidgetSync.update(context: context)
         dismiss()
+    }
+}
+
+/// La taille du profil suit toujours la dernière mesure de taille enregistrée
+enum HeightSync {
+    static func syncProfile(context: ModelContext) {
+        let all = (try? context.fetch(FetchDescriptor<BodyEntry>(sortBy: [SortDescriptor(\.date, order: .reverse)]))) ?? []
+        if let h = all.first(where: { $0.height != nil })?.height, h > 0 {
+            UserDefaults.standard.set(h, forKey: Prefs.heightCm)
+        }
+    }
+
+    /// Enregistre une nouvelle taille : met à jour le profil et l'ajoute à la mesure du jour
+    static func record(_ cm: Double, context: ModelContext) {
+        let all = (try? context.fetch(FetchDescriptor<BodyEntry>(sortBy: [SortDescriptor(\.date, order: .reverse)]))) ?? []
+        if let today = all.first(where: { Calendar.current.isDateInToday($0.date) }) {
+            today.height = cm
+        } else {
+            let e = BodyEntry(date: .now)
+            e.height = cm
+            context.insert(e)
+        }
+        try? context.save()
+        UserDefaults.standard.set(cm, forKey: Prefs.heightCm)
+        WidgetSync.update(context: context)
+    }
+}
+
+struct HeightEditSheet: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(Prefs.heightCm) private var profileHeight = 0.0
+    @State private var cm = 198.0
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Image(systemName: "ruler").font(.system(size: 40)).foregroundStyle(Theme.gradient)
+                    .rotationEffect(.degrees(-90))
+                VStack(spacing: 2) {
+                    Text("\(Fmt.num(cm)) cm").font(.system(size: 56, weight: .heavy, design: .rounded)).monospacedDigit()
+                    Text("\(Fmt.num(cm / 100, digits: 2)) m").font(.headline).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 14) {
+                    stepButton("−1", -1)
+                    stepButton("−0,5", -0.5)
+                    stepButton("+0,5", 0.5)
+                    stepButton("+1", 1)
+                }
+                Slider(value: $cm, in: 140...230, step: 0.5).tint(Theme.accent).padding(.horizontal)
+                Text("Pieds nus, dos et talons contre un mur, le matin (on perd jusqu'à 1 cm dans la journée). Ta taille est utilisée pour l'IMC, le FFMI, la masse grasse estimée, ton potentiel musculaire, le travail mécanique et la nutrition.")
+                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal)
+                Spacer()
+                Button {
+                    HeightSync.record(cm, context: context)
+                    dismiss()
+                } label: {
+                    Label("Enregistrer ma taille", systemImage: "checkmark").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.horizontal)
+            }
+            .padding(.top, 24)
+            .background(Theme.bg.ignoresSafeArea())
+            .navigationTitle("Ma taille")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } } }
+            .onAppear { if profileHeight > 0 { cm = profileHeight } }
+        }
+    }
+
+    private func stepButton(_ title: String, _ delta: Double) -> some View {
+        Button { cm = min(230, max(140, cm + delta)) } label: {
+            Text(title).font(.subheadline.bold()).frame(width: 62, height: 44).background(Theme.card2, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }
