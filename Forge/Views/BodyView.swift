@@ -205,6 +205,8 @@ struct BodyView: View {
                 VStack(spacing: 14) {
                     MorphologyCard(analysis: analysis)
 
+                    FacetEntryCard()
+
                     if !available.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             SectionTitle(title: "Mesures actuelles", icon: "ruler", trailing: "\(available.count)")

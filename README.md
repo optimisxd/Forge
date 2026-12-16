@@ -97,3 +97,11 @@ Forge/
 ```
 
 Pour ouvrir le projet dans Xcode sur l'iMac : `brew install xcodegen && xcodegen generate`, puis ouvre `Forge.xcodeproj`.
+
+## Module Facet (analyse du visage)
+
+Onglet **Corps** → carte **Analyse du visage**. Ça ouvre Facet en plein écran : scan 3D Face ID (face + profil), note sur 100, points forts / défauts / conseils, potentiel, historique, routine visage et carte de partage. Tout est calculé sur l'iPhone.
+
+- Code : `Forge/Facet/` (types préfixés `Facet…` pour éviter les conflits avec Forge).
+- Le sexe utilisé pour les zones idéales est celui des réglages Forge (`Prefs.sex`).
+- Seuils de notation : `Forge/Facet/Analysis/FacetScoringEngine.swift` → `spec(_:sex:)`.
