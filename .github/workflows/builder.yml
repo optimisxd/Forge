@@ -8,6 +8,9 @@ on:
       - ".github/workflows/builder.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   mac-app:
     runs-on: macos-15-intel
@@ -20,9 +23,18 @@ jobs:
           tools/ForgeBuilder/build-builder.sh --no-install
           file "tools/ForgeBuilder/build/Forge Builder.app/Contents/MacOS/ForgeBuilder"
 
+      - name: Installe XcodeGen comme le fait l'app (sans Homebrew)
+        run: |
+          DEST="$HOME/Library/Application Support/ForgeBuilder"
+          mkdir -p "$DEST"
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          ditto -x -k /tmp/xcodegen.zip "$DEST"
+          find "$DEST" -maxdepth 3 | head -20
+          file "$DEST/xcodegen/bin/xcodegen"
+          "$DEST/xcodegen/bin/xcodegen" --version
+
       - name: Teste la compilation locale de Forge avec le script
         run: |
-          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           OUT_DIR="$RUNNER_TEMP/ipa" CLEAN=1 bash tools/ForgeBuilder/Resources/ios-build.sh "$GITHUB_WORKSPACE" | grep -v "^##TARGET"
           ls -lh "$RUNNER_TEMP/ipa"
 
@@ -35,3 +47,15 @@ jobs:
         with:
           name: Forge-Builder-mac
           path: ${{ runner.temp }}/Forge-Builder.zip
+
+      - name: Publie l'app dans une release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: builder-${{ github.run_number }}
+          name: Forge Builder (Mac) ${{ github.run_number }}
+          body: |
+            App Mac universelle (Apple Silicon + Intel) pour compiler les IPA en local.
+            Télécharge Forge-Builder.zip, dézippe, glisse Forge Builder dans Applications.
+            Premier lancement : clic droit → Ouvrir (macOS 13–14), ou Réglages Système → Confidentialité et sécurité → Ouvrir quand même (macOS 15+).
+          files: ${{ runner.temp }}/Forge-Builder.zip
+          make_latest: false

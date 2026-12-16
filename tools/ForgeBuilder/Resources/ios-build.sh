@@ -10,7 +10,7 @@
 # Les lignes qui commencent par ## sont lues par l'app Forge Builder.
 
 set -uo pipefail
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+export PATH="$HOME/Library/Application Support/ForgeBuilder/xcodegen/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 
 PROJECT_DIR="${1:-$PWD}"
 OUT_DIR="${OUT_DIR:-$HOME/Desktop}"
@@ -60,7 +60,7 @@ if ! command -v xcodegen >/dev/null 2>&1; then
     info "XcodeGen manquant, installation avec Homebrew…"
     brew install xcodegen || fail "Installation de XcodeGen impossible (brew install xcodegen)"
   else
-    fail "XcodeGen manquant. Installe Homebrew (https://brew.sh) puis : brew install xcodegen"
+    fail "XcodeGen manquant : clique sur « Installer » à côté de XcodeGen dans Forge Builder (ou brew install xcodegen)"
   fi
 fi
 info "XcodeGen $(xcodegen --version 2>/dev/null | awk '{print $NF}')"

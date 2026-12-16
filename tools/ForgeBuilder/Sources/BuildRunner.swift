@@ -71,7 +71,8 @@ final class BuildRunner: ObservableObject {
         env["OUT_DIR"] = outputDir
         env["PULL"] = pull ? "1" : "0"
         env["CLEAN"] = clean ? "1" : "0"
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = SetupModel.bundledXcodeGen.deletingLastPathComponent().path + ":" + Shell.basePath
+        SetupModel.toolEnvironment.forEach { env[$0.key] = $0.value }
         p.environment = env
         p.currentDirectoryURL = URL(fileURLWithPath: project)
 
@@ -235,34 +236,47 @@ final class BuildRunner: ObservableObject {
 }
 
 enum Shell {
-    /// Lance une commande et renvoie sa sortie (stdout + stderr).
-    @discardableResult
-    static func run(_ path: String, _ args: [String], in directory: String? = nil) -> String {
+    static let basePath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+    private static func make(_ path: String, _ args: [String], in directory: String?, env extra: [String: String]) -> (Process, Pipe) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = basePath
+        extra.forEach { env[$0.key] = $0.value }
         p.environment = env
         if let directory { p.currentDirectoryURL = URL(fileURLWithPath: directory) }
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
+        return (p, pipe)
+    }
+
+    /// Lance une commande et renvoie sa sortie (stdout + stderr).
+    @discardableResult
+    static func run(_ path: String, _ args: [String], in directory: String? = nil, env extra: [String: String] = [:]) -> String {
+        let (p, pipe) = make(path, args, in: directory, env: extra)
         do { try p.run() } catch { return "" }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// Lance une commande et renvoie son code de sortie.
+    static func status(_ path: String, _ args: [String], env extra: [String: String] = [:]) -> Int32 {
+        let (p, pipe) = make(path, args, in: nil, env: extra)
+        do { try p.run() } catch { return -1 }
+        _ = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return p.terminationStatus
+    }
 }
 
-/// Infos sur le Mac et les outils installés.
+/// Infos sur le Mac.
 final class MacInfo: ObservableObject {
     @Published var chip = ""
     @Published var macOS = ""
-    @Published var xcode = "…"
-    @Published var xcodeOK = true
-    @Published var xcodegen = "…"
-    @Published var xcodegenOK = true
 
     var binaryArch: String {
         #if arch(arm64)
@@ -278,31 +292,7 @@ final class MacInfo: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             let translated = Shell.run("/usr/sbin/sysctl", ["-n", "sysctl.proc_translated"]) == "1"
             let arm = Shell.run("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"]) == "1" || translated
-            let chip = arm ? "Apple Silicon" : "Intel"
-
-            var xcode = Shell.run("/usr/bin/xcodebuild", ["-version"])
-                .split(whereSeparator: \.isNewline).first.map { String($0) } ?? ""
-            if !xcode.hasPrefix("Xcode") {
-                // xcode-select pointe peut-être sur les Command Line Tools
-                if let app = (try? FileManager.default.contentsOfDirectory(atPath: "/Applications"))?
-                    .filter({ $0.hasPrefix("Xcode") && $0.hasSuffix(".app") }).sorted().first {
-                    xcode = Shell.run("/Applications/\(app)/Contents/Developer/usr/bin/xcodebuild", ["-version"])
-                        .split(whereSeparator: \.isNewline).first.map { String($0) } ?? ""
-                }
-            }
-            let xcodeOK = xcode.hasPrefix("Xcode")
-
-            let gen = Shell.run("/usr/bin/env", ["xcodegen", "--version"])
-            let genOK = gen.lowercased().contains("version")
-            let genText = genOK ? "XcodeGen " + (gen.split(separator: " ").last.map { String($0) } ?? "") : "XcodeGen absent"
-
-            DispatchQueue.main.async {
-                self.chip = chip
-                self.xcode = xcodeOK ? xcode : "Xcode introuvable"
-                self.xcodeOK = xcodeOK
-                self.xcodegen = genText
-                self.xcodegenOK = genOK
-            }
+            DispatchQueue.main.async { self.chip = arm ? "Apple Silicon" : "Intel" }
         }
     }
 }

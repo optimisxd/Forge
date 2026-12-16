@@ -4,6 +4,7 @@ import AppKit
 struct ContentView: View {
     @StateObject private var runner = BuildRunner()
     @StateObject private var mac = MacInfo()
+    @StateObject private var setup = SetupModel()
 
     @AppStorage("projectPath") private var projectPath = ""
     @AppStorage("outputPath") private var outputPath = (NSHomeDirectory() as NSString).appendingPathComponent("Desktop")
@@ -13,6 +14,8 @@ struct ContentView: View {
     @State private var projectName: String?
     @State private var lastCommit = ""
     @State private var errorsOnly = false
+    @State private var cloneInput = "optimisxd/Forge"
+    @AppStorage("cloneParent") private var cloneParent = (NSHomeDirectory() as NSString).appendingPathComponent("Developer")
 
     var body: some View {
         HStack(spacing: 0) {
@@ -31,7 +34,13 @@ struct ContentView: View {
         .foregroundColor(.white)
         .onAppear {
             mac.load()
+            setup.refresh()
             refreshProject()
+        }
+        .alert("Problème", isPresented: Binding(get: { setup.lastError != nil }, set: { if !$0 { setup.lastError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(setup.lastError ?? "")
         }
         .onChange(of: projectPath) { _ in refreshProject() }
         .onChange(of: runner.state) { newState in
@@ -45,6 +54,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 18) {
             header
             macCard
+            setupCard
             projectCard
             outputCard
             optionsCard
@@ -74,19 +84,88 @@ struct ContentView: View {
                 badge(mac.chip.isEmpty ? "…" : mac.chip, icon: "cpu", ok: true)
                 badge(mac.macOS, icon: "desktopcomputer", ok: true)
             }
-            HStack(spacing: 8) {
-                badge(mac.xcode, icon: "hammer", ok: mac.xcodeOK)
-                badge(mac.xcodegen, icon: "gearshape.2", ok: mac.xcodegenOK)
-            }
-            if !mac.xcodegenOK && mac.xcodegen != "…" {
-                Text("XcodeGen sera installé automatiquement avec Homebrew au premier build (ou : brew install xcodegen).")
-                    .font(.caption)
-                    .foregroundColor(Palette.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             Text("App native \(mac.binaryArch) · universelle ARM + Intel")
                 .font(.caption2)
                 .foregroundColor(Palette.dim)
+        }
+    }
+
+    // MARK: Configuration
+
+    @ViewBuilder
+    private var setupCard: some View {
+        if setup.ready {
+            card {
+                HStack {
+                    Label("Tout est prêt pour compiler", systemImage: "checkmark.seal.fill")
+                        .font(.callout.weight(.semibold))
+                        .foregroundColor(Palette.good)
+                    Spacer()
+                    Button {
+                        setup.refresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(Palette.dim)
+                    .help("Revérifier")
+                }
+                Text("\(setup.xcode.text) · \(setup.xcodegen.text)")
+                    .font(.caption)
+                    .foregroundColor(Palette.dim)
+            }
+        } else {
+            card {
+                HStack {
+                    sectionTitle("Configuration", icon: "wrench.and.screwdriver")
+                    Spacer()
+                    Button {
+                        setup.refresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(Palette.dim)
+                    .help("Revérifier")
+                }
+                setupRow("Xcode", setup.xcode, action: "App Store") { setup.openXcodeInAppStore() }
+                setupRow("Licence Xcode", setup.license, action: "Accepter", enabled: setup.xcode.isOK) { setup.acceptLicense() }
+                setupRow("Plateforme iOS", setup.iosPlatform, action: "Télécharger", enabled: setup.license.isOK) { setup.downloadIOSPlatform() }
+                setupRow("XcodeGen", setup.xcodegen, action: "Installer") { setup.installXcodeGen() }
+                setupRow("Git", setup.git, action: nil) {}
+                if case .missing = setup.xcode {
+                    Text("Installe Xcode depuis l'App Store (gratuit, ~10 Go), ouvre-le une fois, puis clique sur ↻.")
+                        .font(.caption)
+                        .foregroundColor(Palette.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func setupRow(_ title: String, _ status: SetupModel.Status, action: String?, enabled: Bool = true, perform: @escaping () -> Void) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Group {
+                switch status {
+                case .ok: Image(systemName: "checkmark.circle.fill").foregroundColor(Palette.good)
+                case .missing: Image(systemName: "exclamationmark.circle.fill").foregroundColor(Palette.accent)
+                case .checking, .working: ProgressView().controlSize(.small)
+                }
+            }
+            .frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.callout.weight(.medium))
+                Text(status.text)
+                    .font(.caption)
+                    .foregroundColor(Palette.dim)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            if case .missing = status, let action {
+                Button(action, action: perform)
+                    .controlSize(.small)
+                    .disabled(!enabled)
+            }
         }
     }
 
@@ -94,7 +173,7 @@ struct ContentView: View {
         card {
             sectionTitle("Projet", icon: "folder")
             if projectPath.isEmpty {
-                Text("Choisis le dossier du projet (celui qui contient project.yml), par exemple ton clone de Forge.")
+                Text("Clone ton repo depuis GitHub ci-dessous, ou choisis un dossier qui contient project.yml.")
                     .font(.callout)
                     .foregroundColor(Palette.dim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -122,8 +201,36 @@ struct ContentView: View {
                     }
                 }
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Cloner depuis GitHub").font(.caption.weight(.semibold)).foregroundColor(Palette.dim)
+                HStack(spacing: 6) {
+                    TextField("propriétaire/repo", text: $cloneInput)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { startClone() }
+                    Button("Cloner") { startClone() }
+                        .disabled(!setup.git.isOK || setup.clone.isWorking || cloneInput.isEmpty)
+                }
+                HStack(spacing: 4) {
+                    Text("dans \(abbreviate(cloneParent))")
+                        .font(.caption2)
+                        .foregroundColor(Palette.dim)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Button("changer") { pickFolder(current: cloneParent) { cloneParent = $0 } }
+                        .buttonStyle(.link)
+                        .font(.caption2)
+                }
+                if !setup.clone.text.isEmpty {
+                    HStack(spacing: 6) {
+                        if setup.clone.isWorking { ProgressView().controlSize(.small) }
+                        Text(setup.clone.text)
+                            .font(.caption)
+                            .foregroundColor(setup.clone.isOK ? Palette.good : (setup.clone.isWorking ? Palette.dim : Palette.bad))
+                    }
+                }
+            }
             HStack {
-                Button("Choisir…") { pickFolder(current: projectPath) { projectPath = $0 } }
+                Button("Choisir un dossier…") { pickFolder(current: projectPath) { projectPath = $0 } }
                 if !projectPath.isEmpty {
                     Button("Ouvrir") { NSWorkspace.shared.open(URL(fileURLWithPath: projectPath)) }
                 }
@@ -186,8 +293,8 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut("b", modifiers: .command)
-        .disabled(projectPath.isEmpty || projectName == nil)
-        .opacity(projectPath.isEmpty || projectName == nil ? 0.5 : 1)
+        .disabled(!canBuild && !runner.isRunning)
+        .opacity(canBuild || runner.isRunning ? 1 : 0.5)
     }
 
     private var phasesCard: some View {
@@ -349,6 +456,16 @@ struct ContentView: View {
             }
         }
         .background(Palette.bg)
+    }
+
+    private var canBuild: Bool {
+        !projectPath.isEmpty && projectName != nil && setup.ready
+    }
+
+    private func startClone() {
+        setup.cloneRepo(cloneInput, into: cloneParent) { path in
+            if let path { projectPath = path }
+        }
     }
 
     private var visibleLines: [LogLine] {
