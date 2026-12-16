@@ -45,6 +45,7 @@ struct FacetShareCardView: View {
 
                 Text(scan.tier)
                     .font(.headline)
+                FacetPSLBadge(score: scan.overall)
 
                 HStack(spacing: 6) {
                     Text("Potentiel")

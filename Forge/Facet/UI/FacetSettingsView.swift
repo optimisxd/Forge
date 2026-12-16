@@ -4,6 +4,7 @@ struct FacetSettingsView: View {
     @Environment(FacetScanStore.self) private var store
     @AppStorage(Prefs.sex) private var sexRaw = "H"
     @State private var confirmDelete = false
+    @AppStorage("facet.psl") private var pslEnabled = true
 
     var body: some View {
         NavigationStack {
@@ -20,6 +21,16 @@ struct FacetSettingsView: View {
                     Text("Profil")
                 } footer: {
                     Text("Change les zones idéales (mâchoire, yeux, proportions) utilisées pour les prochains scans.")
+                }
+
+                Section {
+                    Toggle("Afficher l'échelle PSL", isOn: $pslEnabled)
+                        .tint(FacetTheme.cyan)
+                        .listRowBackground(FacetTheme.card)
+                } header: {
+                    Text("Affichage")
+                } footer: {
+                    Text("Tiers Sub 3 → True Adam calculés depuis la note /100.")
                 }
 
                 Section("Méthode") {

@@ -7,6 +7,7 @@ struct FacetResultView: View {
     @Environment(FacetRoutineStore.self) private var routine
     @State private var shareImage: Image?
     @State private var showMethod = false
+    @AppStorage("facet.psl") private var pslEnabled = true
     @State private var routineMessage: String?
 
     var body: some View {
@@ -14,6 +15,7 @@ struct FacetResultView: View {
             VStack(spacing: 18) {
                 hero
                 categories
+                pslSection
                 strengthsSection
                 weaknessesSection
                 planSection
@@ -74,6 +76,7 @@ struct FacetResultView: View {
                         Text(scan.tier)
                             .font(.headline)
                             .fixedSize(horizontal: false, vertical: true)
+                        FacetPSLBadge(score: scan.overall)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Potentiel")
                                 .font(.caption.weight(.semibold))
@@ -86,9 +89,12 @@ struct FacetResultView: View {
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(FacetTheme.cyan)
                             }
-                            Text("en appliquant les conseils")
-                                .font(.caption2)
-                                .foregroundStyle(FacetTheme.textDim)
+                            HStack(spacing: 6) {
+                                Text("en appliquant les conseils")
+                                    .font(.caption2)
+                                    .foregroundStyle(FacetTheme.textDim)
+                                FacetPSLBadge(score: scan.potential, compact: true)
+                            }
                         }
                     }
                     Spacer(minLength: 0)
@@ -112,6 +118,26 @@ struct FacetResultView: View {
             ForEach(MetricCategory.allCases) { c in
                 if let s = scan.categoryScore(c) {
                     FacetCategoryTile(category: c, score: s)
+                }
+            }
+        }
+    }
+
+    // MARK: Échelle PSL
+
+    @ViewBuilder
+    private var pslSection: some View {
+        if pslEnabled {
+            VStack(spacing: 10) {
+                FacetSectionTitle(text: "Échelle PSL", icon: "chart.bar.fill")
+                FacetCard(padding: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        FacetPSLScaleView(score: scan.overall, potential: scan.potential)
+                        Text("Tier calculé à partir de la note /100. Les seuils sont provisoires tant que l'échelle n'est pas calibrée sur plusieurs visages.")
+                            .font(.caption2)
+                            .foregroundStyle(FacetTheme.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }

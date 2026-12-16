@@ -73,6 +73,7 @@ struct FacetHomeView: View {
                             .font(.headline)
                             .foregroundStyle(.white)
                             .fixedSize(horizontal: false, vertical: true)
+                        FacetPSLBadge(score: scan.overall)
                         HStack(spacing: 6) {
                             Image(systemName: "arrow.up.right")
                             Text("Potentiel \(Int(scan.potential.rounded()))")

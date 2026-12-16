@@ -178,6 +178,7 @@ struct FacetHistoryView: View {
                 HStack(spacing: 4) {
                     Image(systemName: (scan.source ?? .scan).icon)
                     Text(scan.tier)
+                    FacetPSLBadge(score: scan.overall, compact: true)
                 }
                 .font(.caption)
                 .foregroundStyle(FacetTheme.textDim)
