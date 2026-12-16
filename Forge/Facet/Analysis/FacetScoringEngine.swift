@@ -120,7 +120,8 @@ enum ScoringEngine {
                            sex: FacetSex,
                            frontFile: String,
                            sideFile: String?,
-                           notes: [String]) -> ScanResult {
+                           notes: [String],
+                           source: ScanSource = .scan) -> ScanResult {
         var raw: [MetricID: Double] = [
             .symmetry: front.asymmetry,
             .thirds: front.thirdsRatio,
@@ -153,7 +154,9 @@ enum ScoringEngine {
         }
 
         var allNotes = notes
-        if profile == nil {
+        if source == .photo {
+            allNotes.append("Analyse depuis une photo (2D) : le profil et la ligne de mâchoire demandent le scan 3D Face ID, ils ne sont pas notés. La note n'est donc pas directement comparable à celle d'un scan.")
+        } else if profile == nil {
             allNotes.append("Le maillage 3D n'a pas pu être analysé : les critères de profil sont absents de ce scan.")
         }
         if skin == nil {
@@ -169,7 +172,8 @@ enum ScoringEngine {
                           faceShape: faceShape(front, sex: sex),
                           frontImageFile: frontFile,
                           sideImageFile: sideFile,
-                          notes: allNotes)
+                          notes: allNotes,
+                          source: source)
     }
 
     // MARK: Forme du visage

@@ -6,6 +6,7 @@ struct FacetHomeView: View {
     @AppStorage(Prefs.sex) private var sexRaw = "H"
 
     @State private var showScan = false
+    @State private var showImport = false
     @State private var opened: ScanResult?
 
     private var sex: FacetSex { FacetSex(forgeCode: sexRaw) }
@@ -20,6 +21,7 @@ struct FacetHomeView: View {
                         emptyCard
                     }
                     scanButton
+                    importButton
                     if let last = store.latest {
                         quickCategories(last)
                     }
@@ -32,6 +34,15 @@ struct FacetHomeView: View {
             .toolbar { ToolbarItem(placement: .topBarLeading) { FacetCloseButton() } }
             .navigationDestination(item: $opened) { scan in
                 FacetResultView(scan: scan)
+            }
+            .sheet(isPresented: $showImport) {
+                FacetPhotoImportView(sex: sex) { result in
+                    store.add(result)
+                    showImport = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        opened = result
+                    }
+                }
             }
             .fullScreenCover(isPresented: $showScan) {
                 FacetScanView(sex: sex) { result in
@@ -121,6 +132,22 @@ struct FacetHomeView: View {
             .background(FacetTheme.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .foregroundStyle(.white)
             .shadow(color: FacetTheme.violet.opacity(0.45), radius: 18, y: 6)
+        }
+    }
+
+    private var importButton: some View {
+        Button {
+            showImport = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "photo.on.rectangle.angled")
+                Text("Analyser des photos")
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .foregroundStyle(.white)
         }
     }
 

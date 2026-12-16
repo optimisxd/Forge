@@ -108,6 +108,15 @@ struct ScanResult: Codable, Hashable, Identifiable {
     var frontImageFile: String
     var sideImageFile: String?
     var notes: [String]
+    /// nil pour les anciens scans (= scan 3D)
+    var source: ScanSource?
+}
+
+enum ScanSource: String, Codable {
+    case scan, photo
+
+    var label: String { self == .scan ? "Scan 3D" : "Photo" }
+    var icon: String { self == .scan ? "faceid" : "photo" }
 }
 
 extension ScanResult {

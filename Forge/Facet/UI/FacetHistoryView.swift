@@ -175,9 +175,12 @@ struct FacetHistoryView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(scan.date.formatted(date: .abbreviated, time: .shortened))
                     .font(.subheadline.weight(.semibold))
-                Text(scan.tier)
-                    .font(.caption)
-                    .foregroundStyle(FacetTheme.textDim)
+                HStack(spacing: 4) {
+                    Image(systemName: (scan.source ?? .scan).icon)
+                    Text(scan.tier)
+                }
+                .font(.caption)
+                .foregroundStyle(FacetTheme.textDim)
             }
             Spacer()
             if let prev = store.previous(before: scan) {
