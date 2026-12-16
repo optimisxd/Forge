@@ -7,15 +7,29 @@ on:
       - "tools/ForgeBuilder/**"
       - ".github/workflows/builder.yml"
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Machine (ex. macos-14)"
+        default: "macos-15-intel"
+      xcode:
+        description: "Version de Xcode à tester (ex. 15.4), vide = par défaut"
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
   mac-app:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Choisit la version de Xcode
+        if: ${{ inputs.xcode != '' && inputs.xcode != null }}
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "/Applications/Xcode_${{ inputs.xcode }}.app"
+          xcodebuild -version
 
       - name: Compile l'app universelle
         run: |
