@@ -21,7 +21,7 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 echo "▸ SDK : $SDK"
 
 for ARCH in arm64 x86_64; do
-  echo "▸ Compilation $ARCH…"
+  echo "▸ Compilation ${ARCH}…"
   xcrun --sdk macosx swiftc \
     -O -parse-as-library \
     -sdk "$SDK" \
