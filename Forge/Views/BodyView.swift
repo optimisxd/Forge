@@ -203,6 +203,8 @@ struct BodyView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
+                    OverallCard()
+
                     MorphologyCard(analysis: analysis)
 
                     FacetEntryCard()
