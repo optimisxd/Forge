@@ -75,15 +75,34 @@ struct OverallResult {
     }
 }
 
+// MARK: - Records testés (saisis à la main)
+
+enum ManualRecords {
+    static let key = "overall.records"
+    static let weightLifts = ["Développé couché", "Squat barre", "Soulevé de terre", "Développé militaire"]
+    static let repLifts = ["Tractions", "Dips"]
+
+    static func decode(_ raw: String) -> [String: Double] {
+        guard let data = raw.data(using: .utf8),
+              let dict = try? JSONDecoder().decode([String: Double].self, from: data) else { return [:] }
+        return dict
+    }
+
+    static func encode(_ dict: [String: Double]) -> String {
+        guard let data = try? JSONEncoder().encode(dict.filter { $0.value > 0 }) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
 // MARK: - Calcul
 
 enum OverallEngine {
 
-    static func compute(analysis a: BodyAnalysis, sessions: [WorkoutSession], face: ScanResult?) -> OverallResult {
+    static func compute(analysis a: BodyAnalysis, sessions: [WorkoutSession], face: ScanResult?, records: [String: Double] = [:]) -> OverallResult {
         let faceC = faceComponent(face)
         let physiqueC = physiqueComponent(a)
         let heightC = heightComponent(a)
-        let strengthC = strengthComponent(a, sessions: sessions)
+        let strengthC = strengthComponent(a, sessions: sessions, records: records)
         let components = [faceC, physiqueC, heightC, strengthC]
 
         var notes: [String] = []
@@ -196,7 +215,7 @@ enum OverallEngine {
     /// Score associé à chaque niveau de standard : débutant → élite.
     private static let levelScores: [Double] = [30, 45, 65, 82, 95]
 
-    static func strengthComponent(_ a: BodyAnalysis, sessions: [WorkoutSession]) -> OverallComponent {
+    static func strengthComponent(_ a: BodyAnalysis, sessions: [WorkoutSession], records: [String: Double] = [:]) -> OverallComponent {
         let done = sessions.filter { !$0.isActive }
         var details: [OverallDetail] = []
         let femaleFactor = a.male ? 1.0 : 0.62
@@ -209,12 +228,15 @@ enum OverallEngine {
                         best = max(best, e.bestE1RM)
                     }
                 }
+                let tested = records[lift.name] ?? 0
+                let usesTested = tested > best
+                best = max(best, tested)
                 guard best > 0 else { continue }
                 let ratio = best / bw
                 let pts = zip(lift.standards, levelScores).map { ($0 * femaleFactor, $1) }
                 let curve = [(0.0, 10.0)] + pts + [(lift.standards.last! * femaleFactor * 1.3, 99.0)]
                 details.append(OverallDetail(name: lift.name,
-                                             value: String(format: "%.0f kg · %.2f× PDC", best, ratio),
+                                             value: String(format: "%.0f kg", best) + (usesTested ? " testé" : " est.") + String(format: " · %.2f× PDC", ratio),
                                              score: interp(ratio, curve)))
             }
         }
@@ -231,8 +253,11 @@ enum OverallEngine {
                     best = max(best, e.bestReps)
                 }
             }
+            let tested = Int(records[label] ?? 0)
+            let usesTested = tested > best
+            best = max(best, tested)
             guard best > 0 else { continue }
-            details.append(OverallDetail(name: label, value: "\(best) reps", score: interp(Double(best), curve)))
+            details.append(OverallDetail(name: label, value: "\(best) reps" + (usesTested ? " testé" : ""), score: interp(Double(best), curve)))
         }
 
         guard !details.isEmpty else {
@@ -313,12 +338,14 @@ private struct OverallData<Content: View>: View {
     @AppStorage(Prefs.sex) private var sex = "H"
     @AppStorage(Prefs.birthYear) private var birthYear = 0
     @State private var faces = FacetScanStore.shared
+    @AppStorage(ManualRecords.key) private var recordsRaw = ""
 
     @ViewBuilder let content: (OverallResult) -> Content
 
     var body: some View {
         let analysis = BodyAnalysis(heightCm: heightCm, entries: entries, male: sex != "F", birthYear: birthYear)
-        content(OverallEngine.compute(analysis: analysis, sessions: sessions, face: faces.latest))
+        content(OverallEngine.compute(analysis: analysis, sessions: sessions, face: faces.latest,
+                                      records: ManualRecords.decode(recordsRaw)))
     }
 }
 
@@ -415,6 +442,8 @@ struct OverallCard: View {
 // MARK: - Écran détaillé
 
 struct OverallView: View {
+    @State private var showRecords = false
+
     var body: some View {
         OverallData { result in
             ScrollView {
@@ -429,6 +458,7 @@ struct OverallView: View {
             .screenBackground()
             .navigationTitle("Overall")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showRecords) { ManualRecordsSheet() }
         }
     }
 
@@ -500,6 +530,23 @@ struct OverallView: View {
             if c.kind == .face {
                 FacetEntryCard()
             }
+            if c.kind == .strength {
+                Button {
+                    showRecords = true
+                } label: {
+                    Label("Saisir mes vrais records (1RM testés)", systemImage: "square.and.pencil")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accent)
+                Text("« est. » = estimé depuis tes séries (formule d'Epley), « testé » = ton record saisi. La meilleure des deux valeurs compte.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -539,5 +586,87 @@ struct OverallView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+// MARK: - Saisie des records
+
+struct ManualRecordsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(ManualRecords.key) private var recordsRaw = ""
+    @State private var values: [String: String] = [:]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(ManualRecords.weightLifts, id: \.self) { name in
+                        field(name, unit: "kg")
+                    }
+                } header: {
+                    Text("1RM testé (1 répétition max)")
+                } footer: {
+                    Text("Laisse vide pour utiliser l'estimation calculée depuis tes séances.")
+                }
+                Section("Reps max au poids du corps") {
+                    ForEach(ManualRecords.repLifts, id: \.self) { name in
+                        field(name, unit: "reps")
+                    }
+                }
+                Section {
+                    Button("Tout effacer", role: .destructive) {
+                        values = [:]
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.bg.ignoresSafeArea())
+            .navigationTitle("Mes records")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer") { save() }.bold()
+                }
+            }
+            .onAppear(perform: load)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func field(_ name: String, unit: String) -> some View {
+        HStack {
+            Text(name)
+            Spacer()
+            TextField("—", text: Binding(
+                get: { values[name] ?? "" },
+                set: { values[name] = $0 }))
+                .keyboardType(unit == "kg" ? .decimalPad : .numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 80)
+            Text(unit)
+                .foregroundStyle(.secondary)
+                .frame(width: 34, alignment: .leading)
+        }
+    }
+
+    private func load() {
+        var v: [String: String] = [:]
+        for (k, x) in ManualRecords.decode(recordsRaw) {
+            v[k] = x == x.rounded() ? String(Int(x)) : String(format: "%.1f", x)
+        }
+        values = v
+    }
+
+    private func save() {
+        var dict: [String: Double] = [:]
+        for (k, text) in values {
+            let cleaned = text.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
+            if let x = Double(cleaned), x > 0 { dict[k] = x }
+        }
+        recordsRaw = ManualRecords.encode(dict)
+        dismiss()
     }
 }
