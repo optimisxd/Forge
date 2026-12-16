@@ -331,7 +331,7 @@ enum OverallEngine {
 
 // MARK: - Données partagées par la carte et l'écran
 
-private struct OverallData<Content: View>: View {
+struct OverallData<Content: View>: View {
     @Query(sort: \BodyEntry.date, order: .reverse) private var entries: [BodyEntry]
     @Query(sort: \WorkoutSession.startDate, order: .reverse) private var sessions: [WorkoutSession]
     @AppStorage(Prefs.heightCm) private var heightCm = 0.0
@@ -349,10 +349,11 @@ private struct OverallData<Content: View>: View {
     }
 }
 
-private struct OverallRing: View {
+struct OverallRing: View {
     let score: Double?
     var size: CGFloat = 120
     var lineWidth: CGFloat = 11
+    var caption = "overall"
 
     var body: some View {
         ZStack {
@@ -364,7 +365,7 @@ private struct OverallRing: View {
             VStack(spacing: 0) {
                 Text(score.map { "\(Int($0.rounded()))" } ?? "—")
                     .font(.system(size: size * 0.32, weight: .heavy, design: .rounded))
-                Text("overall")
+                Text(caption)
                     .font(.system(size: max(9, size * 0.085), weight: .medium))
                     .foregroundStyle(.secondary)
             }
@@ -373,7 +374,7 @@ private struct OverallRing: View {
     }
 }
 
-private struct ComponentBar: View {
+struct ComponentBar: View {
     let score: Double
 
     var body: some View {
@@ -451,6 +452,7 @@ struct OverallView: View {
                     header(result)
                     ForEach(result.components) { c in componentCard(c) }
                     if !result.levers.isEmpty { leversCard(result.levers) }
+                    AppealCard(overall: result.overall)
                     methodCard(result)
                 }
                 .padding()
