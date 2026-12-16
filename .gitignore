@@ -4,3 +4,4 @@ Payload/
 *.xcodeproj/
 xcodebuild.log
 .DS_Store
+tools/ForgeBuilder/build/

@@ -3,6 +3,9 @@ name: Build IPA
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "tools/**"
+      - ".github/workflows/builder.yml"
   workflow_dispatch:
 
 permissions:

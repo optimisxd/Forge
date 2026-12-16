@@ -1,0 +1,37 @@
+name: Forge Builder (app Mac)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/ForgeBuilder/**"
+      - ".github/workflows/builder.yml"
+  workflow_dispatch:
+
+jobs:
+  mac-app:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile l'app universelle
+        run: |
+          chmod +x tools/ForgeBuilder/build-builder.sh
+          tools/ForgeBuilder/build-builder.sh --no-install
+          file "tools/ForgeBuilder/build/Forge Builder.app/Contents/MacOS/ForgeBuilder"
+
+      - name: Teste la compilation locale de Forge avec le script
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          OUT_DIR="$RUNNER_TEMP/ipa" CLEAN=1 bash tools/ForgeBuilder/Resources/ios-build.sh "$GITHUB_WORKSPACE" | grep -v "^##TARGET"
+          ls -lh "$RUNNER_TEMP/ipa"
+
+      - name: Zip de l'app
+        run: |
+          cd tools/ForgeBuilder/build
+          ditto -c -k --keepParent "Forge Builder.app" "$RUNNER_TEMP/Forge-Builder.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Forge-Builder-mac
+          path: ${{ runner.temp }}/Forge-Builder.zip
