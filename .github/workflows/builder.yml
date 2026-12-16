@@ -37,11 +37,11 @@ jobs:
           tools/ForgeBuilder/build-builder.sh --no-install
           file "tools/ForgeBuilder/build/Forge Builder.app/Contents/MacOS/ForgeBuilder"
 
-      - name: Installe XcodeGen comme le fait l'app (sans Homebrew)
+      - name: Installe XcodeGen 2.47.0 comme l'app sur macOS 12–13 (sans Homebrew)
         run: |
           DEST="$HOME/Library/Application Support/ForgeBuilder"
           mkdir -p "$DEST"
-          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.47.0/xcodegen.zip
           ditto -x -k /tmp/xcodegen.zip "$DEST"
           find "$DEST" -maxdepth 3 | head -20
           file "$DEST/xcodegen/bin/xcodegen"

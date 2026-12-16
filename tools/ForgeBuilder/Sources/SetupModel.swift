@@ -194,49 +194,69 @@ final class SetupModel: ObservableObject {
     }
 
     /// Télécharge XcodeGen depuis GitHub (sans Homebrew) dans Application Support.
+    /// XcodeGen 2.48+ exige macOS 14 : sur macOS 12–13 on prend la 2.47.0, avec une version plus ancienne en secours.
     func installXcodeGen() {
         xcodegen = .working("Téléchargement…")
-        guard let url = URL(string: "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip") else { return }
-        let task = URLSession.shared.downloadTask(with: url) { [weak self] tmp, response, error in
-            guard let self else { return }
-            func failed(_ msg: String) {
-                DispatchQueue.main.async {
-                    self.xcodegen = .missing(msg)
-                    self.lastError = msg
-                }
-            }
-            if let error { return failed("Téléchargement impossible : \(error.localizedDescription)") }
-            guard let tmp, (response as? HTTPURLResponse)?.statusCode == 200 else {
-                return failed("Téléchargement de XcodeGen refusé par GitHub")
-            }
-            let fm = FileManager.default
-            let zip = fm.temporaryDirectory.appendingPathComponent("xcodegen-\(UUID().uuidString).zip")
-            do {
-                try fm.moveItem(at: tmp, to: zip)
-                let dest = Self.supportDir
-                try? fm.removeItem(at: dest.appendingPathComponent("xcodegen"))
-                try fm.createDirectory(at: dest, withIntermediateDirectories: true)
-                DispatchQueue.main.async { self.xcodegen = .working("Installation…") }
-                Shell.run("/usr/bin/ditto", ["-x", "-k", zip.path, dest.path])
-                try? fm.removeItem(at: zip)
+        let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        let versions = (major >= 14 ? ["latest"] : []) + ["2.47.0", "2.44.1"]
 
-                // Le zip contient normalement xcodegen/bin/xcodegen ; on le retrouve sinon.
-                var binary = Self.bundledXcodeGen
-                if !fm.fileExists(atPath: binary.path) {
-                    let found = fm.enumerator(atPath: dest.path)?
-                        .compactMap { $0 as? String }
-                        .first { $0.hasSuffix("bin/xcodegen") }
-                    if let found { binary = dest.appendingPathComponent(found) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var lastMessage = ""
+            for v in versions {
+                let label = v == "latest" ? "dernière version" : v
+                DispatchQueue.main.async { self.xcodegen = .working("Téléchargement de XcodeGen \(label)…") }
+                let result = Self.installXcodeGenVersion(v)
+                if result.ok {
+                    DispatchQueue.main.async { self.refresh() }
+                    return
                 }
-                guard fm.fileExists(atPath: binary.path) else { return failed("Archive XcodeGen inattendue") }
-                Shell.run("/bin/chmod", ["+x", binary.path])
-                Shell.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", dest.path])
-                DispatchQueue.main.async { self.refresh() }
-            } catch {
-                failed("Installation impossible : \(error.localizedDescription)")
+                lastMessage = "XcodeGen \(label) : \(result.message)"
+            }
+            DispatchQueue.main.async {
+                self.xcodegen = .missing("Installation impossible")
+                self.lastError = lastMessage
             }
         }
-        task.resume()
+    }
+
+    /// Installe une version précise et vérifie qu'elle se lance sur ce Mac.
+    private static func installXcodeGenVersion(_ version: String) -> (ok: Bool, message: String) {
+        let fm = FileManager.default
+        let urlString = version == "latest"
+            ? "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip"
+            : "https://github.com/yonaskolb/XcodeGen/releases/download/\(version)/xcodegen.zip"
+        guard let url = URL(string: urlString) else { return (false, "URL invalide") }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            return (false, "téléchargement impossible (\(error.localizedDescription))")
+        }
+        guard data.count > 100_000 else { return (false, "fichier téléchargé invalide") }
+
+        let zip = fm.temporaryDirectory.appendingPathComponent("xcodegen-\(UUID().uuidString).zip")
+        do { try data.write(to: zip) } catch { return (false, "écriture impossible") }
+        defer { try? fm.removeItem(at: zip) }
+
+        let dest = supportDir
+        try? fm.removeItem(at: dest.appendingPathComponent("xcodegen"))
+        try? fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        Shell.run("/usr/bin/ditto", ["-x", "-k", zip.path, dest.path])
+
+        var binary = bundledXcodeGen
+        if !fm.fileExists(atPath: binary.path),
+           let found = fm.enumerator(atPath: dest.path)?.compactMap({ $0 as? String }).first(where: { $0.hasSuffix("bin/xcodegen") }) {
+            binary = dest.appendingPathComponent(found)
+        }
+        guard fm.fileExists(atPath: binary.path) else { return (false, "archive inattendue") }
+        Shell.run("/bin/chmod", ["+x", binary.path])
+        Shell.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", dest.path])
+
+        let out = Shell.run(binary.path, ["--version"])
+        if out.lowercased().contains("version") { return (true, out) }
+        try? fm.removeItem(at: dest.appendingPathComponent("xcodegen"))
+        return (false, out.isEmpty ? "ne se lance pas sur ce Mac" : String(out.prefix(300)))
     }
 
     /// Clone un repo GitHub public. Renvoie le dossier cloné via completion.
