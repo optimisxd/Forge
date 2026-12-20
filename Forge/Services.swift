@@ -41,6 +41,8 @@ enum WorkoutFactory {
         }
         try? context.save()
         AppRouter.shared.showWorkout = true
+        NotificationManager.shared.skipTrainingToday()
+        LiveWorkout.shared.sync(session: session)
         return session
     }
 
@@ -59,6 +61,8 @@ enum WorkoutFactory {
         }
         try? context.save()
         AppRouter.shared.showWorkout = true
+        NotificationManager.shared.skipTrainingToday()
+        LiveWorkout.shared.sync(session: session)
         return session
     }
 
@@ -99,7 +103,11 @@ enum WorkoutFactory {
         session.isActive = false
         try? context.save()
         NotificationManager.shared.cancelRest()
+        NotificationManager.shared.cancelHold()
+        NotificationManager.shared.skipTrainingToday()
         NotificationManager.shared.scheduleInactivity(after: .now)
+        HoldTimer.shared.cancel()
+        LiveWorkout.shared.end()
         AppRouter.shared.showWorkout = false
         AppRouter.shared.finishedSessionID = session.uuid
         WidgetSync.update(context: context)
@@ -156,21 +164,57 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
     }
 
+    private static let dayKey: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private func trainingID(for date: Date) -> String { "train-" + Self.dayKey.string(from: date) }
+
+    /// Plus de rappel d'entraînement aujourd'hui (séance lancée ou faite).
+    func skipTrainingToday() {
+        let id = trainingID(for: .now)
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+    }
+
     func rescheduleAll(context: ModelContext) {
+        // Anciens rappels hebdo répétitifs (remplacés par des rappels datés, jour par jour)
         let ids = (1...7).map { "train-\($0)" } + ["weekly-report", "weigh-in"]
         center.removePendingNotificationRequests(withIdentifiers: ids)
 
         let templates = (try? context.fetch(FetchDescriptor<WorkoutTemplate>())) ?? []
+        let allSessions = (try? context.fetch(FetchDescriptor<WorkoutSession>(sortBy: [SortDescriptor(\.startDate, order: .reverse)]))) ?? []
+        let cal = Calendar.current
+        let trainedToday = allSessions.contains { cal.isDateInToday($0.startDate) }
 
+        // Rappels datés sur 3 semaines : celui d'aujourd'hui saute si la séance est déjà lancée ou faite.
+        var planned: [UNNotificationRequest] = []
         if defaults.bool(forKey: Prefs.notifTraining) {
             let time = defaults.integer(forKey: Prefs.notifTrainingTime)
-            for wd in 1...7 {
+            for offset in 0..<21 {
+                guard let day = cal.date(byAdding: .day, value: offset, to: cal.startOfDay(for: .now)),
+                      let fire = cal.date(bySettingHour: time / 60, minute: time % 60, second: 0, of: day),
+                      fire > .now else { continue }
+                if offset == 0 && trainedToday { continue }
+                let wd = cal.component(.weekday, from: day)
                 let names = Stats.templates(for: wd, in: templates).map(\.name)
                 guard !names.isEmpty else { continue }
                 let list = names.joined(separator: " + ")
-                weekly(id: "train-\(wd)", weekday: wd, minutes: time,
-                       content: content("C'est l'heure : \(list) 💪", "Ta séance du jour t'attend. Ouvre Forge pour la lancer.", tab: "home"))
+                let dc = cal.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+                planned.append(UNNotificationRequest(
+                    identifier: trainingID(for: day),
+                    content: content("C'est l'heure : \(list) 💪", "Ta séance du jour t'attend. Ouvre Forge pour la lancer.", tab: "home"),
+                    trigger: UNCalendarNotificationTrigger(dateMatching: dc, repeats: false)))
             }
+        }
+        center.getPendingNotificationRequests { [center] pending in
+            let old = pending.map(\.identifier).filter { $0.hasPrefix("train-") }
+            center.removePendingNotificationRequests(withIdentifiers: old)
+            for request in planned { center.add(request) }
         }
 
         if defaults.bool(forKey: Prefs.notifReport) {
@@ -212,6 +256,20 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: "rest",
                                          content: content("Repos terminé ⏱️", "Série suivante : \(exercise)", tab: "workout"),
                                          trigger: trigger))
+    }
+
+    func scheduleHold(seconds: Int, exercise: String) {
+        cancelHold()
+        guard seconds > 0 else { return }
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(seconds), repeats: false)
+        center.add(UNNotificationRequest(identifier: "hold",
+                                         content: content("Objectif atteint ⏱️", "\(exercise) : temps visé tenu. Arrête quand tu veux.", tab: "workout"),
+                                         trigger: trigger))
+    }
+
+    func cancelHold() {
+        center.removePendingNotificationRequests(withIdentifiers: ["hold"])
+        center.removeDeliveredNotifications(withIdentifiers: ["hold"])
     }
 
     func cancelRest() {

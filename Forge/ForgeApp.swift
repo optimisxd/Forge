@@ -35,9 +35,14 @@ struct ForgeApp: App {
                 .onAppear {
                     Seed.seedIfNeeded(container.mainContext)
                     WidgetSync.update(context: container.mainContext)
+                    LiveWorkout.shared.cleanup(context: container.mainContext)
                     NotificationManager.shared.requestAuthorization { _ in
                         NotificationManager.shared.rescheduleAll(context: container.mainContext)
                     }
+                }
+                .onOpenURL { url in
+                    // Tap sur l'activité en direct / Dynamic Island → séance en cours
+                    if url.host == "workout" { AppRouter.shared.showWorkout = true }
                 }
         }
         .modelContainer(container)

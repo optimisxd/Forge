@@ -458,5 +458,6 @@ struct ForgeWidgetBundle: WidgetBundle {
         TodayWidget()
         WeekWidget()
         ProgressWidget()
+        WorkoutLiveActivity()
     }
 }

@@ -18,6 +18,7 @@ struct ActiveWorkoutView: View {
     @State private var showPicker = false
     @State private var confirmFinish = false
     @State private var confirmDiscard = false
+    @State private var hold = HoldTimer.shared
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -25,6 +26,25 @@ struct ActiveWorkoutView: View {
     private var progress: Double {
         let total = allSets.count
         return total == 0 ? 0 : Double(allSets.filter(\.isDone).count) / Double(total)
+    }
+
+    /// Change dès que quelque chose d'affiché dans la Dynamic Island change.
+    private var liveKey: String {
+        let next = session.sortedExercises
+            .flatMap { $0.sortedSets }
+            .first { !$0.isDone && !$0.isWarmup }
+        return [
+            "\(allSets.filter(\.isDone).count)/\(allSets.count)",
+            "\(Int(restEnd?.timeIntervalSince1970 ?? 0))",
+            "\(Int(hold.startDate?.timeIntervalSince1970 ?? 0))-\(hold.target)",
+            "\(next?.weight ?? 0)x\(next?.reps ?? 0)",
+            "\(session.exercises.count)"
+        ].joined(separator: "|")
+    }
+
+    private func syncLive() {
+        LiveWorkout.shared.sync(session: session, restEnd: restEnd,
+                                holdStart: hold.startDate, holdTarget: hold.isActive ? hold.target : 0)
     }
 
     var body: some View {
@@ -108,6 +128,8 @@ struct ActiveWorkoutView: View {
             .confirmationDialog("Abandonner la séance ?", isPresented: $confirmDiscard, titleVisibility: .visible) {
                 Button("Abandonner", role: .destructive) {
                     NotificationManager.shared.cancelRest()
+                    hold.cancel()
+                    LiveWorkout.shared.end()
                     let s = session
                     let ctx = context
                     router.showWorkout = false
@@ -122,11 +144,14 @@ struct ActiveWorkoutView: View {
             }
             .onReceive(ticker) { t in
                 now = t
+                hold.tick(t)
                 if let end = restEnd, t >= end {
                     restEnd = nil
                     haptic(.warning)
                 }
             }
+            .onAppear { syncLive() }
+            .onChange(of: liveKey) { syncLive() }
         }
     }
 
@@ -167,7 +192,9 @@ struct ActiveWorkoutView: View {
 
     @ViewBuilder
     private var bottomBar: some View {
-        if let end = restEnd {
+        if hold.isActive {
+            HoldTimerBar()
+        } else if let end = restEnd {
             let remaining = max(0, end.timeIntervalSince(now))
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
@@ -381,7 +408,8 @@ struct ExerciseCard: View {
                     label: set.isWarmup ? "É" : "\(workingIndex + 1)",
                     previous: set.isWarmup ? nil : (workingIndex < lastWorking.count ? lastWorking[workingIndex] : nil),
                     tracking: tracking,
-                    onDone: onSetDone
+                    onDone: onSetDone,
+                    exerciseName: entry.exerciseName
                 )
                 .contextMenu {
                     Menu("RPE (effort ressenti)") {
@@ -508,6 +536,8 @@ struct SetRow: View {
     let previous: SetEntry?
     let tracking: Tracking
     var onDone: () -> Void
+    var exerciseName: String = ""
+    @State private var hold = HoldTimer.shared
 
     var body: some View {
         HStack(spacing: 8) {
@@ -546,6 +576,26 @@ struct SetRow: View {
                 field(TextField("0", value: $set.weight, format: .number).keyboardType(.decimalPad))
             }
             field(TextField("0", value: $set.reps, format: .number).keyboardType(.numberPad))
+
+            if tracking == .time && !set.isDone {
+                Button {
+                    hideKeyboard()
+                    if hold.isTiming(set) {
+                        hold.stopAndSave()
+                    } else {
+                        hold.start(set: set, target: set.reps, exercise: exerciseName, onDone: onDone)
+                    }
+                } label: {
+                    Image(systemName: hold.isTiming(set) ? "stop.fill" : "play.fill")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.black)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+                .disabled(hold.isActive && !hold.isTiming(set))
+                .opacity(hold.isActive && !hold.isTiming(set) ? 0.4 : 1)
+            }
 
             Button {
                 withAnimation(.snappy) { set.isDone.toggle() }
